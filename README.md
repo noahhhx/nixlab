@@ -34,7 +34,7 @@ With direnv, the shell loads when you `cd` into the repo.
 - To add a password, token, or other credential, follow [docs/secrets.md](docs/secrets.md).
 - To check a change before you deploy it, run `./scripts/verify.sh`. [AGENTS.md](AGENTS.md) lists the tiers.
 
-[docs/design.md](docs/design.md) explains why the repo is built this way.
+[docs/design.md](docs/design.md) explains why the repo is built this way. [docs/features/](docs/features/README.md) has a page for each feature, such as [Tailscale](docs/features/tailscale.md).
 
 ## Layout
 

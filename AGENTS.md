@@ -10,6 +10,7 @@ This repo is the NixOS configuration for my homelab servers. Start with `README.
 - **Never commit with `--no-verify`.** The pre-commit hook is the secret scan.
 - **Never invent hardware facts.** `modules/hosts/_facts/<host>.nix` comes from nixos-anywhere at install time. Before the install, the file holds only `{ }`.
 - **Deploying changes a live host.** Get the user's go-ahead before you run `deploy` or `nixos-anywhere`. Building and verifying need no go-ahead.
+- **Document every feature.** A service or network feature has a page in `docs/features/`. See [Feature docs](#feature-docs).
 - **Keep the homelab docs current.** When a service or host moves here, update `~/dev/homelab` in the same change, including the phase table in `docs/nix-migration.md`.
 
 ## Structure
@@ -22,6 +23,21 @@ The repo uses the [Dendritic pattern](https://github.com/vic/dendritic), the sam
 4. Don't use `specialArgs`. Share a value with a `let` binding or a flake-parts option.
 5. A host is one file, `modules/hosts/<host>.nix`, that sets `hosts.<host>.module`. That entry produces `nixosConfigurations.<host>`, `deploy.nodes.<host>`, and the `toplevel-<host>` check.
 6. Every host imports the `server` bundle from `modules/core/server.nix`. A change to the bundle reaches every host.
+
+## Feature docs
+
+`docs/features/<name>.md` documents the feature `flake.modules.nixos.<name>`. `docs/features/README.md` lists every page.
+
+When you add a feature, such as a service or a network feature, add its page in the same change:
+
+1. Copy the sections of `docs/features/tailscale.md`: why the servers use the feature, what the module sets, what the module does not set, what depends on the feature, and common tasks.
+2. In "What the module sets", list every option the module sets and its effect. Name each option and port exactly as the module does.
+3. Link to the existing how-to pages, such as `docs/add-a-host.md`, instead of repeating their steps.
+4. Add a row to the table in `docs/features/README.md`.
+
+When you change a feature module, update its page in the same change. Check every option, port, and path on the page against the module. When you remove a feature, remove its page and its row.
+
+A feature page is public like the rest of the repo. Write no address, tailnet domain, email address, or credential in it. Refer to hosts by MagicDNS name.
 
 ## Commands
 

@@ -1,0 +1,8 @@
+# Features
+
+Each page documents one feature module: why the servers use it, what the module sets, and what depends on it. The page name matches the module name, `flake.modules.nixos.<name>`.
+
+| Page | Module | Hosts |
+|---|---|---|
+| [ssh.md](ssh.md) | `modules/networking/ssh.nix` | Every host, through the `server` bundle |
+| [tailscale.md](tailscale.md) | `modules/networking/tailscale.nix` | Every host, through the `server` bundle |
