@@ -1,0 +1,47 @@
+# Secret scanning for this public repo. scripts/check-secrets.sh runs it.
+#
+# The default gitleaks rules catch credentials: API keys, tokens, and private
+# keys. The rules below also catch private facts about the homelab, which are
+# not credentials but must not be public either.
+#
+# To allow one line that a rule flags wrongly, end the line with a
+# gitleaks:allow comment. Never use gitleaks:allow on a real value.
+
+title = "nixlab"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Encrypted sops files. check-secrets.sh proves that they are encrypted."
+paths = ['''^secrets/[^/]+\.yaml$''', '''^flake\.lock$''']
+
+[[rules]]
+id = "ipv4-address"
+description = "An IPv4 address. Use the MagicDNS host name, or put the address in a sops secret."
+regex = '''\b(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\b'''
+
+[[rules.allowlists]]
+description = "Addresses that say nothing about this network."
+regexTarget = "match"
+regexes = ['''^(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|100\.100\.100\.100|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$''']
+
+[[rules]]
+id = "email-address"
+description = "An email address. Put it in a sops secret."
+regex = '''\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'''
+
+[[rules.allowlists]]
+description = "Addresses that identify no person."
+regexTarget = "match"
+regexes = ['''^git@github\.com$''', '''@users\.noreply\.github\.com$''', '''@example\.(?:com|org|net)$''']
+
+[[rules]]
+id = "tailnet-name"
+description = "A Tailscale tailnet domain. Use the bare MagicDNS host name."
+regex = '''\b[a-z0-9-]+\.ts\.net\b'''
+
+[[rules]]
+id = "sensitive-file"
+description = "A file type that holds credentials. Encrypt the contents with sops under secrets/."
+path = '''(?:^|/)(?:\.env(?:\.[^/]*)?|acme\.json|[^/]*\.(?:pem|key|p12|pfx)|id_(?:rsa|ecdsa|ed25519)|ssh_host_[^/]*_key|keys\.txt)$'''

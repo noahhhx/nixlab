@@ -54,13 +54,18 @@ in
           pkgs.age
           pkgs.ssh-to-age
           pkgs.nixfmt
+          pkgs.gitleaks
         ];
+        # Turns on the pre-commit secret check. See docs/secrets.md.
+        shellHook = ''
+          git config core.hooksPath .githooks
+        '';
       };
 
       apps.verify = {
         type = "app";
         program = "${self}/scripts/verify.sh";
-        meta.description = "Tiered verification (fmt, eval, build, vm). See AGENTS.md.";
+        meta.description = "Tiered verification (secrets, fmt, eval, build, vm). See AGENTS.md.";
       };
     };
 }

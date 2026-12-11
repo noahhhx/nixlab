@@ -36,3 +36,8 @@ sops-nix decrypts secrets on each host with an age key that it derives from the 
 
 No secret exists yet, so `secrets/` does not exist yet.
 
+## A public repo
+
+The repo is public, so every commit is public and permanent. A secret removed in a later commit is still in the history, and forks keep it even after a history rewrite.
+
+A cleanup after a push comes too late, so a scan stops the value before it reaches GitHub. The scan treats private network facts, such as addresses and the tailnet domain, the same as credentials. An address is not a password, but it maps the network for an attacker. A server config never needs the literal value while MagicDNS names work. [secrets.md](secrets.md) has the rules and the steps.

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Tiered verification for this flake. See AGENTS.md.
 #
-#   ./scripts/verify.sh              fmt + eval (the default)
-#   ./scripts/verify.sh all          fmt + eval + build + vm
-#   ./scripts/verify.sh <tier>...    any of: fmt eval build vm
+#   ./scripts/verify.sh              secrets + fmt + eval (the default)
+#   ./scripts/verify.sh all          secrets + fmt + eval + build + vm
+#   ./scripts/verify.sh <tier>...    any of: secrets fmt eval build vm
 #   ./scripts/verify.sh --fix fmt    apply formatting instead of checking it
 #
 # Tiers:
-#   fmt    every tracked .nix file is formatted with nixfmt
-#   eval   the whole flake evaluates (nix flake check --no-build)
-#   build  every host's system closure and deploy-rs activation builds
-#   vm     every vm-test-* check boots its machine in QEMU and passes
+#   secrets  no credential or private fact is in git (scripts/check-secrets.sh)
+#   fmt      every tracked .nix file is formatted with nixfmt
+#   eval     the whole flake evaluates (nix flake check --no-build)
+#   build    every host's system closure and deploy-rs activation builds
+#   vm       every vm-test-* check boots its machine in QEMU and passes
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -22,8 +23,8 @@ TIERS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--fix) FIX=1 ;;
-	all) TIERS+=(fmt eval build vm) ;;
-	fmt | eval | build | vm) TIERS+=("$1") ;;
+	all) TIERS+=(secrets fmt eval build vm) ;;
+	secrets | fmt | eval | build | vm) TIERS+=("$1") ;;
 	*)
 		echo "unknown argument: $1" >&2
 		exit 2
@@ -31,7 +32,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ "${#TIERS[@]}" -gt 0 ] || TIERS=(fmt eval)
+[ "${#TIERS[@]}" -gt 0 ] || TIERS=(secrets fmt eval)
 
 SYSTEM=$(nix eval --impure --raw --expr builtins.currentSystem)
 
@@ -64,6 +65,10 @@ build_checks() {
 
 for tier in "${TIERS[@]}"; do
 	case "$tier" in
+	secrets)
+		say secrets
+		./scripts/check-secrets.sh
+		;;
 	fmt)
 		say fmt
 		mapfile -t files < <(git ls-files '*.nix')

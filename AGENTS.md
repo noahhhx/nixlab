@@ -5,7 +5,9 @@ This repo is the NixOS configuration for my homelab servers. Start with `README.
 ## Rules
 
 - **Build only what the task names.** Don't add hosts, services, a reverse proxy, monitoring, or shared service plumbing ahead of time. The migration plan is in `~/dev/homelab/docs/nix-migration.md`.
-- **Never commit a plaintext secret.** Secrets go in `secrets/*.yaml`, encrypted with `sops`. Before you commit, run `git diff --cached | grep -iE 'pass|secret|token|apikey'`.
+- **This repo is public.** Never commit a credential or a private network fact: a public or LAN IP, a Tailscale address, the tailnet domain, or an email address. Credentials and any private fact that a service needs go in `secrets/*.yaml`, encrypted with `sops`. Refer to hosts by MagicDNS name. `docs/secrets.md` has the steps.
+- **Never weaken the secret scan to make it pass.** If `scripts/check-secrets.sh` flags a line, move the value to sops or use a reserved example value. Add `gitleaks:allow` or change `.gitleaks.toml` only with the user's go-ahead.
+- **Never commit with `--no-verify`.** The pre-commit hook is the secret scan.
 - **Never invent hardware facts.** `modules/hosts/_facts/<host>.nix` comes from nixos-anywhere at install time. Before the install, the file holds only `{ }`.
 - **Deploying changes a live host.** Get the user's go-ahead before you run `deploy` or `nixos-anywhere`. Building and verifying need no go-ahead.
 - **Keep the homelab docs current.** When a service or host moves here, update `~/dev/homelab` in the same change, including the phase table in `docs/nix-migration.md`.
@@ -24,7 +26,8 @@ The repo uses the [Dendritic pattern](https://github.com/vic/dendritic), the sam
 ## Commands
 
 - Enter the dev shell: `nix develop`
-- Verify: `./scripts/verify.sh` runs `fmt` and `eval`. `./scripts/verify.sh all` adds `build` and `vm`.
+- Verify: `./scripts/verify.sh` runs `secrets`, `fmt`, and `eval`. `./scripts/verify.sh all` adds `build` and `vm`.
+- Scan for leaks: `./scripts/check-secrets.sh`
 - Format: `./scripts/verify.sh --fix fmt`
 - Build one host: `nix build .#nixosConfigurations.<host>.config.system.build.toplevel`
 - Deploy: `deploy .#<host>`. See `docs/deploy.md`.
@@ -36,6 +39,7 @@ nix sees only files that git tracks. Run `git add -A` before you verify. `script
 
 | Tier | What it proves | Checks it builds |
 |---|---|---|
+| `secrets` | No credential or private fact is in any commit, the index, or the work tree, and every file under `secrets/` is encrypted. | none |
 | `fmt` | Every tracked `.nix` file is formatted with nixfmt. | none |
 | `eval` | The whole flake evaluates, including every host and deploy node. | none |
 | `build` | Every host's system builds, and every deploy-rs activation builds. | `toplevel-<host>`, `deploy-activate`, `deploy-schema` |

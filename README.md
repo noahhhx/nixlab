@@ -4,6 +4,8 @@ The NixOS configuration for the servers in my homelab. One flake defines every s
 
 The laptop's configuration is in [noahhhx/nixos](https://github.com/noahhhx/nixos). The two repos are separate so that a desktop update never changes a server, and the reverse.
 
+This repo is public. No credential or private network fact is in it. [docs/secrets.md](docs/secrets.md) explains where those values go and how the repo blocks a leak.
+
 ## What every server gets
 
 A host imports the `server` bundle from `modules/core/server.nix`. The bundle gives every server the following setup:
@@ -29,6 +31,7 @@ With direnv, the shell loads when you `cd` into the repo.
 
 - To install a new machine, follow [docs/add-a-host.md](docs/add-a-host.md).
 - To push a change to running hosts, follow [docs/deploy.md](docs/deploy.md).
+- To add a password, token, or other credential, follow [docs/secrets.md](docs/secrets.md).
 - To check a change before you deploy it, run `./scripts/verify.sh`. [AGENTS.md](AGENTS.md) lists the tiers.
 
 [docs/design.md](docs/design.md) explains why the repo is built this way.
@@ -46,5 +49,9 @@ modules/
   networking/              ssh, tailscale
   hosts/                   one file per machine
 .sops.yaml                 who can decrypt each file under secrets/
-scripts/verify.sh          the fmt, eval, build, and vm tiers
+.gitleaks.toml             what the secret scan flags
+.githooks/pre-commit       runs the secret scan on each commit
+.github/workflows/         runs scripts/verify.sh all on each push
+scripts/verify.sh          the secrets, fmt, eval, build, and vm tiers
+scripts/check-secrets.sh   the secret scan
 ```
