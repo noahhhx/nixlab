@@ -1,4 +1,4 @@
-# nixserver
+# nixlab
 
 The NixOS configuration for the servers in my homelab. One flake defines every server, and [deploy-rs](https://github.com/serokell/deploy-rs) deploys them from my laptop.
 
