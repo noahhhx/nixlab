@@ -4,8 +4,9 @@
 # keys. The rules below also catch private facts about the homelab, which are
 # not credentials but must not be public either.
 #
-# To allow one line that a rule flags wrongly, end the line with a
-# gitleaks:allow comment. Never use gitleaks:allow on a real value.
+# A gitleaks:allow marker does not silence a finding here: check-secrets.sh
+# rescans marked lines without it. To allow a value that a rule flags wrongly,
+# add it to the rule's allowlist below, with the owner's go-ahead.
 
 title = "nixlab"
 

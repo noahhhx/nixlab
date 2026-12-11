@@ -73,7 +73,7 @@ GitHub secret scanning with push protection is also on for the repo. It rejects 
 
 - If the value is sensitive, move it to sops or replace it with a host name.
 - If the value is not sensitive, such as a documentation address, change it to a reserved example. Use an address in `192.0.2.0/24` or an `@example.com` email. The config allows both.
-- If neither works, end the line with a `gitleaks:allow` comment.
+- If neither works, ask the owner. A `gitleaks:allow` marker does not help, because `scripts/check-secrets.sh` rescans the line without it.
 
 ## If a sensitive value reaches GitHub
 
