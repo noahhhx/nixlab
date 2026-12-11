@@ -8,7 +8,7 @@ This repo is public. No credential or private network fact is in it. [docs/secre
 
 ## What every server gets
 
-A host imports the `server` bundle from `modules/core/server.nix`. The bundle gives every server the following setup:
+`modules/hosts.nix` adds the `server` bundle from `modules/core/server.nix` to every host. The bundle gives every server the following setup:
 
 - Flakes enabled, weekly garbage collection, and the firewall on.
 - The user `noah` in `wheel`, with SSH key login only and passwordless sudo.
@@ -44,7 +44,8 @@ modules/
   systems.nix              target platforms
   hosts.nix                the hosts option, which builds nixosConfigurations
   deploy.nix               deploy-rs nodes and checks, one node per host
-  verification.nix         formatter, checks, dev shell
+  verification.nix         formatter, checks, dev shell, vm-test-server
+  lint.nix                 repo rules that nix checks
   core/                    the server bundle: base, users, secrets, disko
   networking/              ssh, tailscale
   hosts/                   one file per machine
@@ -52,6 +53,8 @@ modules/
 .gitleaks.toml             what the secret scan flags
 .githooks/pre-commit       runs the secret scan on each commit
 .github/workflows/         runs scripts/verify.sh all on each push
-scripts/verify.sh          the secrets, fmt, eval, build, and vm tiers
+scripts/verify.sh          the verification tiers
 scripts/check-secrets.sh   the secret scan
+scripts/lint.sh            repo rules that a text search checks
+scripts/test-checks.sh     proves that each check fires
 ```

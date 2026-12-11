@@ -9,7 +9,13 @@ let
   inherit (config.flake.modules) nixos;
 in
 {
-  perSystem =
+  options.vmTests = lib.mkOption {
+    type = lib.types.attrsOf lib.types.lines;
+    default = { };
+    description = "Python test lines for vm-test-server, keyed by feature. Each server feature sets its own, in its own file.";
+  };
+
+  config.perSystem =
     { pkgs, ... }:
     {
       formatter = pkgs.nixfmt;
@@ -20,8 +26,8 @@ in
           lib.nameValuePair "toplevel-${name}" nixosConfigurations.${name}.config.system.build.toplevel
         ) config.hosts
         // {
-          # Boots the server bundle in a VM. This checks the base every host
-          # shares, before any host exists.
+          # Boots the server bundle in a VM and runs vmTests.<name> for every
+          # feature in it. A server feature without vmTests fails here.
           vm-test-server = pkgs.testers.runNixOSTest {
             name = "server";
             node.pkgsReadOnly = false;
@@ -32,17 +38,12 @@ in
             testScript = ''
               start_all()
               machine.wait_for_unit("multi-user.target")
-              machine.wait_for_unit("sshd.service")
-              machine.wait_for_unit("tailscaled.service")
-
-              sshd = machine.succeed("sshd -T").lower()
-              assert "passwordauthentication no" in sshd, sshd
-              assert "permitrootlogin prohibit-password" in sshd or "permitrootlogin without-password" in sshd, sshd
-
-              machine.succeed("grep -q ssh-ed25519 /etc/ssh/authorized_keys.d/root")
-              machine.succeed("grep -q ssh-ed25519 /etc/ssh/authorized_keys.d/noah")
-              machine.succeed("id -nG noah | grep -qw wheel")
-            '';
+            ''
+            + lib.concatMapStrings (
+              name:
+              config.vmTests.${name}
+                or (throw "vm-test-server: server feature ${name} has no vmTests.${name}. Add the test lines next to flake.modules.nixos.${name}.")
+            ) config.serverFeatures;
           };
         };
 
@@ -65,7 +66,7 @@ in
       apps.verify = {
         type = "app";
         program = "${self}/scripts/verify.sh";
-        meta.description = "Tiered verification (secrets, fmt, eval, build, vm). See AGENTS.md.";
+        meta.description = "Tiered verification (secrets, lint, fmt, eval, selftest, build, vm). See scripts/verify.sh.";
       };
     };
 }

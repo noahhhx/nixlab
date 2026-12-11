@@ -15,7 +15,7 @@
           options = {
             module = lib.mkOption {
               type = lib.types.deferredModule;
-              description = "The complete NixOS module for the host: the feature modules it imports and its own settings.";
+              description = "The host's own NixOS module: the features it adds and its settings. The server bundle is added for every host.";
             };
 
             deploy.hostname = lib.mkOption {
@@ -30,6 +30,12 @@
   };
 
   config.flake.nixosConfigurations = lib.mapAttrs (
-    _name: host: inputs.nixpkgs.lib.nixosSystem { modules = [ host.module ]; }
+    _name: host:
+    inputs.nixpkgs.lib.nixosSystem {
+      modules = [
+        config.flake.modules.nixos.server
+        host.module
+      ];
+    }
   ) config.hosts;
 }

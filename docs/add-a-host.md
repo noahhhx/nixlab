@@ -18,13 +18,9 @@ The examples use the host name `mini1`. Replace it with your host name.
 1. Create `modules/hosts/mini1.nix`:
 
    ```nix
-   { config, ... }:
    {
    	hosts.mini1.module = {
-   		imports = [
-   			config.flake.modules.nixos.server
-   			./_facts/mini1.nix
-   		];
+   		imports = [ ./_facts/mini1.nix ];
 
    		disko.devices.disk.main = {
    			device = "/dev/disk/by-id/<your-disk>";

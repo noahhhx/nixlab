@@ -8,4 +8,8 @@
 
     networking.firewall.trustedInterfaces = [ "tailscale0" ];
   };
+
+  vmTests.tailscale = ''
+    machine.wait_for_unit("tailscaled.service")
+  '';
 }

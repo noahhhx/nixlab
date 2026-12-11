@@ -21,4 +21,11 @@ in
     # deploy-rs connects as root.
     users.users.root.openssh.authorizedKeys.keys = adminKeys;
   };
+
+  vmTests.users = ''
+    machine.succeed("grep -q ssh-ed25519 /etc/ssh/authorized_keys.d/root")
+    machine.succeed("grep -q ssh-ed25519 /etc/ssh/authorized_keys.d/noah")
+    machine.succeed("id -nG noah | grep -qw wheel")
+    machine.succeed("su noah -c 'sudo -n true'")
+  '';
 }

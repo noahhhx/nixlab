@@ -27,6 +27,11 @@ regexTarget = "match"
 regexes = ['''^(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|100\.100\.100\.100|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$''']
 
 [[rules]]
+id = "tailscale-ipv6"
+description = "A Tailscale IPv6 address. Use the MagicDNS host name, or put the address in a sops secret."
+regex = '''(?i)\bfd7a:115c:a1e0:[0-9a-f:]*'''
+
+[[rules]]
 id = "email-address"
 description = "An email address. Put it in a sops secret."
 regex = '''\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'''

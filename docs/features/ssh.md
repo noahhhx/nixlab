@@ -30,7 +30,7 @@ The `users` feature in `modules/core/users.nix` adds the keys that may log in. I
 - **deploy-rs.** It connects as `root` to `hosts.<name>.deploy.hostname`. See [deploy.md](../deploy.md).
 - **nixos-anywhere.** It installs over SSH as `root`. See [add-a-host.md](../add-a-host.md).
 - **sops-nix.** The ed25519 host key decrypts the host's secrets. A new host key means a new age key, so `.sops.yaml` must list the new one.
-- **The VM test.** `vm-test-server` in `modules/verification.nix` checks that `sshd` refuses passwords, that `root` logs in by key only, and that `noah` and `root` have an ed25519 key in `authorized_keys.d`.
+- **The VM test.** `vmTests.ssh` in `modules/networking/ssh.nix` checks that `sshd` refuses passwords and keyboard-interactive logins, and that `root` logs in by key only. `vm-test-server` runs it.
 
 ## Common tasks
 

@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Tiered verification for this flake. See AGENTS.md.
+# Tiered verification for this flake.
 #
-#   ./scripts/verify.sh              secrets + fmt + eval (the default)
-#   ./scripts/verify.sh all          secrets + fmt + eval + build + vm
-#   ./scripts/verify.sh <tier>...    any of: secrets fmt eval build vm
+#   ./scripts/verify.sh              secrets + lint + fmt + eval (the default)
+#   ./scripts/verify.sh all          the default + selftest + build + vm
+#   ./scripts/verify.sh <tier>...    any of: secrets lint fmt eval selftest build vm
 #   ./scripts/verify.sh --fix fmt    apply formatting instead of checking it
 #
 # Tiers:
 #   secrets  no credential or private fact is in git (scripts/check-secrets.sh)
+#   lint     text rules: no specialArgs, no path imports, doc nix blocks parse
 #   fmt      every tracked .nix file is formatted with nixfmt
-#   eval     the whole flake evaluates (nix flake check --no-build)
+#   eval     the whole flake evaluates (nix flake check --no-build), including
+#            the repo rules in modules/lint.nix
+#   selftest every check above fires on a planted violation (scripts/test-checks.sh)
 #   build    every host's system closure and deploy-rs activation builds
 #   vm       every vm-test-* check boots its machine in QEMU and passes
 set -euo pipefail
@@ -23,8 +26,8 @@ TIERS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--fix) FIX=1 ;;
-	all) TIERS+=(secrets fmt eval build vm) ;;
-	secrets | fmt | eval | build | vm) TIERS+=("$1") ;;
+	all) TIERS+=(secrets lint fmt eval selftest build vm) ;;
+	secrets | lint | fmt | eval | selftest | build | vm) TIERS+=("$1") ;;
 	*)
 		echo "unknown argument: $1" >&2
 		exit 2
@@ -32,7 +35,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
-[ "${#TIERS[@]}" -gt 0 ] || TIERS=(secrets fmt eval)
+[ "${#TIERS[@]}" -gt 0 ] || TIERS=(secrets lint fmt eval)
 
 SYSTEM=$(nix eval --impure --raw --expr builtins.currentSystem)
 
@@ -68,6 +71,14 @@ for tier in "${TIERS[@]}"; do
 	secrets)
 		say secrets
 		./scripts/check-secrets.sh
+		;;
+	lint)
+		say lint
+		./scripts/lint.sh
+		;;
+	selftest)
+		say selftest
+		./scripts/test-checks.sh
 		;;
 	fmt)
 		say fmt

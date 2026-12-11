@@ -26,4 +26,9 @@
 
     time.timeZone = "Europe/London";
   };
+
+  vmTests.base = ''
+    machine.wait_for_unit("firewall.service")
+    machine.succeed("grep -q flakes /etc/nix/nix.conf")
+  '';
 }

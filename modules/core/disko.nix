@@ -5,4 +5,7 @@
   flake.modules.nixos.disko = {
     imports = [ inputs.disko.nixosModules.disko ];
   };
+
+  # disko acts only at install time, so the VM has nothing to check.
+  vmTests.disko = "";
 }

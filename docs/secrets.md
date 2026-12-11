@@ -54,7 +54,10 @@ To read or change a secret later, run `sops secrets/app.yaml` again. After you a
 `scripts/check-secrets.sh` runs two checks:
 
 - gitleaks, configured by `.gitleaks.toml`, with the default gitleaks rules for credentials. The config adds rules for IPv4 addresses, email addresses, `.ts.net` names, and credential file names such as `.env` and `*.pem`.
+- A check that no `gitleaks:allow` marker hides a finding.
 - A check that every file under `secrets/` is a `.yaml` file that sops has encrypted.
+
+`scripts/test-checks.sh` plants a leak of each kind and proves that the scan catches it.
 
 The checks run in three places:
 

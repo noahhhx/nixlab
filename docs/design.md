@@ -28,7 +28,7 @@ The `deploy-rs` binary comes from nixpkgs, so it downloads from the binary cache
 
 nixos-anywhere installs NixOS over SSH onto any Linux machine, including a machine booted from the NixOS installer ISO. It partitions the disks from the host's disko declaration, so the disk layout lives in the repo instead of in a manual step. Reinstalling a machine is one command.
 
-Hardware facts, such as the kernel modules for the disk controller, come from the machine itself. nixos-anywhere writes them at install time to `modules/hosts/_facts/<name>.nix`. Never write those facts by hand.
+Hardware facts, such as the kernel modules for the disk controller, come from the machine itself. nixos-anywhere writes them at install time to `modules/hosts/_facts/<name>.nix`. `modules/lint.nix` rejects a facts file that holds anything else.
 
 ## Secrets
 

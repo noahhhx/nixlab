@@ -22,7 +22,7 @@ The repo uses the [Dendritic pattern](https://github.com/vic/dendritic), the sam
 3. Never import a sibling module by path. Reference it as `config.flake.modules.nixos.<name>`. The one exception is a host file, which imports its own `./_facts/<host>.nix`.
 4. Don't use `specialArgs`. Share a value with a `let` binding or a flake-parts option.
 5. A host is one file, `modules/hosts/<host>.nix`, that sets `hosts.<host>.module`. That entry produces `nixosConfigurations.<host>`, `deploy.nodes.<host>`, and the `toplevel-<host>` check.
-6. Every host imports the `server` bundle from `modules/core/server.nix`. A change to the bundle reaches every host.
+6. `modules/hosts.nix` adds the `server` bundle from `modules/core/server.nix` to every host. A change to the bundle reaches every host.
 
 ## Feature docs
 
@@ -42,7 +42,7 @@ A feature page is public like the rest of the repo. Write no address, tailnet do
 ## Commands
 
 - Enter the dev shell: `nix develop`
-- Verify: `./scripts/verify.sh` runs `secrets`, `fmt`, and `eval`. `./scripts/verify.sh all` adds `build` and `vm`.
+- Verify: `./scripts/verify.sh` runs `secrets`, `lint`, `fmt`, and `eval`. `./scripts/verify.sh all` adds `selftest`, `build`, and `vm`.
 - Scan for leaks: `./scripts/check-secrets.sh`
 - Format: `./scripts/verify.sh --fix fmt`
 - Build one host: `nix build .#nixosConfigurations.<host>.config.system.build.toplevel`
@@ -56,9 +56,11 @@ nix sees only files that git tracks. Run `git add -A` before you verify. `script
 | Tier | What it proves | Checks it builds |
 |---|---|---|
 | `secrets` | No credential or private fact is in any commit, the index, or the work tree, and every file under `secrets/` is encrypted. | none |
+| `lint` | No `specialArgs`, no import by path, and every nix block in the docs parses. | none |
 | `fmt` | Every tracked `.nix` file is formatted with nixfmt. | none |
-| `eval` | The whole flake evaluates, including every host and deploy node. | none |
+| `eval` | The whole flake evaluates, including every host and deploy node and the repo rules in `modules/lint.nix`. | `lint` |
+| `selftest` | Every check above fails on a planted violation. | none |
 | `build` | Every host's system builds, and every deploy-rs activation builds. | `toplevel-<host>`, `deploy-activate`, `deploy-schema` |
 | `vm` | The `server` bundle boots in QEMU with sshd, Tailscale, and the admin keys. | `vm-test-server` |
 
-After any change, run `./scripts/verify.sh`. Before you finish, run `./scripts/verify.sh all`. When you add a feature to the `server` bundle, assert it in the `vm-test-server` test script in `modules/verification.nix`.
+After any change, run `./scripts/verify.sh`. Before you finish, run `./scripts/verify.sh all`. When you add a feature to the `server` bundle, add it to `serverFeatures` in `modules/core/server.nix` and set its `vmTests.<name>` in the feature's file. `vm-test-server` runs them.

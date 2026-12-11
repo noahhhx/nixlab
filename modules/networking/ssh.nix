@@ -11,4 +11,12 @@
       };
     };
   };
+
+  vmTests.ssh = ''
+    machine.wait_for_unit("sshd.service")
+    sshd = machine.succeed("sshd -T").lower()
+    assert "passwordauthentication no" in sshd, sshd
+    assert "kbdinteractiveauthentication no" in sshd, sshd
+    assert "permitrootlogin prohibit-password" in sshd or "permitrootlogin without-password" in sshd, sshd
+  '';
 }

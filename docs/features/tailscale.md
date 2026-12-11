@@ -31,7 +31,7 @@ Because `tailscale0` is trusted, the tailnet access controls are the only filter
 - **deploy-rs.** `hosts.<name>.deploy.hostname` defaults to the host name, which MagicDNS resolves. To use another address, see [Use a different deploy address](../add-a-host.md#use-a-different-deploy-address).
 - **The secret rules.** Tailscale addresses and the tailnet domain are private facts. Refer to a host by its MagicDNS name. See [secrets.md](../secrets.md).
 - **SSH.** Port 22 is open on every interface, so nixos-anywhere can install over the LAN. [ssh.md](ssh.md) notes the plan to restrict port 22 to `tailscale0` once every host is on the tailnet.
-- **The VM test.** `vm-test-server` in `modules/verification.nix` checks that `tailscaled.service` starts. The test VM has no internet access, so the test cannot check that a host joins the tailnet.
+- **The VM test.** `vmTests.tailscale` in `modules/networking/tailscale.nix` checks that `tailscaled.service` starts. `vm-test-server` runs it. The test VM has no internet access, so the test cannot check that a host joins the tailnet.
 
 ## Common tasks
 
