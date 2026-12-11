@@ -1,0 +1,17 @@
+# Who can decrypt the files under secrets/.
+#
+# Admins are SSH public keys. sops reads the matching private key from
+# ~/.ssh/id_ed25519 and asks for its passphrase.
+#
+# Hosts are age keys derived from each host's SSH host key, because sops-nix
+# decrypts with that key on the host:
+#   ssh-keyscan -t ed25519 <host> | ssh-to-age
+#
+# After you change a key list, run: sops updatekeys secrets/<file>.yaml
+keys:
+  - &admin_noah ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOdVA0ag7LQZYl8G6KTalXCTw3NqkWcuC+H4leugfobx
+creation_rules:
+  - path_regex: secrets/[^/]+\.yaml$
+    key_groups:
+      - age:
+          - *admin_noah

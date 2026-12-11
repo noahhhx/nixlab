@@ -1,0 +1,44 @@
+# AGENTS.md
+
+This repo is the NixOS configuration for my homelab servers. Start with `README.md`. `docs/design.md` explains the structure.
+
+## Rules
+
+- **Build only what the task names.** Don't add hosts, services, a reverse proxy, monitoring, or shared service plumbing ahead of time. The migration plan is in `~/dev/homelab/docs/nix-migration.md`.
+- **Never commit a plaintext secret.** Secrets go in `secrets/*.yaml`, encrypted with `sops`. Before you commit, run `git diff --cached | grep -iE 'pass|secret|token|apikey'`.
+- **Never invent hardware facts.** `modules/hosts/_facts/<host>.nix` comes from nixos-anywhere at install time. Before the install, the file holds only `{ }`.
+- **Deploying changes a live host.** Get the user's go-ahead before you run `deploy` or `nixos-anywhere`. Building and verifying need no go-ahead.
+- **Keep the homelab docs current.** When a service or host moves here, update `~/dev/homelab` in the same change, including the phase table in `docs/nix-migration.md`.
+
+## Structure
+
+The repo uses the [Dendritic pattern](https://github.com/vic/dendritic), the same as `~/nixos`:
+
+1. Every `.nix` file except `flake.nix` is a flake-parts module. `import-tree` imports every file under `modules/` and skips paths that contain `/_`.
+2. A feature lives in one file and contributes `flake.modules.nixos.<name>`. Name the file after the feature, not after a host.
+3. Never import a sibling module by path. Reference it as `config.flake.modules.nixos.<name>`. The one exception is a host file, which imports its own `./_facts/<host>.nix`.
+4. Don't use `specialArgs`. Share a value with a `let` binding or a flake-parts option.
+5. A host is one file, `modules/hosts/<host>.nix`, that sets `hosts.<host>.module`. That entry produces `nixosConfigurations.<host>`, `deploy.nodes.<host>`, and the `toplevel-<host>` check.
+6. Every host imports the `server` bundle from `modules/core/server.nix`. A change to the bundle reaches every host.
+
+## Commands
+
+- Enter the dev shell: `nix develop`
+- Verify: `./scripts/verify.sh` runs `fmt` and `eval`. `./scripts/verify.sh all` adds `build` and `vm`.
+- Format: `./scripts/verify.sh --fix fmt`
+- Build one host: `nix build .#nixosConfigurations.<host>.config.system.build.toplevel`
+- Deploy: `deploy .#<host>`. See `docs/deploy.md`.
+- Install a new machine: see `docs/add-a-host.md`.
+
+nix sees only files that git tracks. Run `git add -A` before you verify. `scripts/verify.sh` fails if a `.nix` file is untracked.
+
+## Verification tiers
+
+| Tier | What it proves | Checks it builds |
+|---|---|---|
+| `fmt` | Every tracked `.nix` file is formatted with nixfmt. | none |
+| `eval` | The whole flake evaluates, including every host and deploy node. | none |
+| `build` | Every host's system builds, and every deploy-rs activation builds. | `toplevel-<host>`, `deploy-activate`, `deploy-schema` |
+| `vm` | The `server` bundle boots in QEMU with sshd, Tailscale, and the admin keys. | `vm-test-server` |
+
+After any change, run `./scripts/verify.sh`. Before you finish, run `./scripts/verify.sh all`. When you add a feature to the `server` bundle, assert it in the `vm-test-server` test script in `modules/verification.nix`.
