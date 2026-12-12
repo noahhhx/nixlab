@@ -53,23 +53,25 @@
             TERMINAL_SSH_KEY = sshKey;
           };
 
-          settings = {
-            model.provider = "opencode-go";
-            model.default = lib.mkIf (cfg.model != null) cfg.model;
+          settings = lib.mkMerge [
+            {
+              model.provider = "opencode-go";
 
-            terminal = {
-              backend = "ssh";
-              # The default is the workspace of the service, which the agent
-              # user cannot enter. ~ is the home of the agent user.
-              cwd = "~";
-            };
+              terminal = {
+                backend = "ssh";
+                # The default is the workspace of the service, which the agent
+                # user cannot enter. ~ is the home of the agent user.
+                cwd = "~";
+              };
 
-            webapp = {
-              enabled = true;
-              host = "0.0.0.0";
-              port = 9120;
-            };
-          };
+              webapp = {
+                enabled = true;
+                host = "0.0.0.0";
+                port = 9120;
+              };
+            }
+            (lib.mkIf (cfg.model != null) { model.default = cfg.model; })
+          ];
         };
 
         sops.secrets = lib.mkIf (cfg.secretsFile != null) {
@@ -124,6 +126,15 @@
     machine.sleep(15)
     machine.succeed("systemctl is-active hermes-agent.service")
     assert machine.succeed("systemctl show -p NRestarts --value hermes-agent.service").strip() == "0"
+
+    # The web app answers to the machine's own name. Without a network the gateway stays in
+    # its starting state, so the answer can be 503. A bad Host header would get a 4xx instead.
+    # The firewall keeps the LAN out.
+    machine.wait_for_open_port(9120)
+    code = machine.succeed("curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://machine:9120/").strip()
+    assert code in ["200", "302", "401", "503"], code
+    peer.succeed("nc -z machine 22")
+    peer.fail("curl -sS --max-time 5 http://machine:9120/")
 
     # The terminal backend: hermes reaches the agent user over SSH, and the agent user is root-capable.
     machine.succeed("test -f /var/lib/hermes-ssh/agent")

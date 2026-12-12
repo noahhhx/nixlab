@@ -30,6 +30,12 @@ in
           # The zip holds .env and auth.json.
           umask 0077
           zip=$BACKUP_DIR/$(date -u +%Y%m%dT%H%M%SZ).zip
+
+          # Hermes copies its bundled skills from the Nix store, where every file is
+          # dated 1970. A zip cannot hold a date before 1980, so hermes backup
+          # would report the archive as incomplete and exit 1.
+          find "$HERMES_HOME" -type f -not -newermt 1980-01-02 -exec touch -d 1980-01-02 {} + || true
+
           hermes backup -o "$zip"
 
           if [ "$RESTIC" = 1 ]; then
