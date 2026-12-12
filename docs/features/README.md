@@ -4,5 +4,6 @@ Each page documents one feature module: why the servers use it, what the module 
 
 | Page | Module | Hosts |
 |---|---|---|
+| [hermes.md](hermes.md) | `modules/services/hermes.nix` | Hosts that run Hermes |
 | [ssh.md](ssh.md) | `modules/networking/ssh.nix` | Every host, through the `server` bundle |
 | [tailscale.md](tailscale.md) | `modules/networking/tailscale.nix` | Every host, through the `server` bundle |

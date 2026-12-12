@@ -25,6 +25,10 @@
       url = "github:nix-community/disko";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Does not follow nixpkgs. Hermes pins its Python version and refuses a
+    # nixpkgs that lacks it, so it builds with its own.
+    hermes-agent.url = "github:NousResearch/hermes-agent";
   };
 
   outputs =
