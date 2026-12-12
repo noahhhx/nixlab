@@ -93,6 +93,11 @@ expect fail "hand-written hardware facts" "hand-written settings" lint_eval
 
 fresh
 add_doc_host
+sed -i 's|networking.hostName = "mini1";|&\n    hardware.cpu.amd.updateMicrocode = true;|' "$WORK/r/modules/hosts/mini1.nix"
+expect fail "hardware facts in the host file" "sets hardware facts" lint_eval
+
+fresh
+add_doc_host
 drop_line modules/hosts/mini1.nix '_facts/mini1.nix'
 expect fail "host without its facts import" "must import ./_facts/mini1.nix" lint_eval
 
@@ -153,7 +158,11 @@ sed -i 's|^  flake.modules.nixos.ssh = {|&\n    imports = [ ../core/base.nix ];|
 expect fail "sibling import by path" "imports a .nix file by path" lint_sh
 
 fresh
-printf '\n```nix\nservices.foo = {\n```\n' >>"$WORK/r/docs/deploy.md"
+printf '\nSee [the guide](gone.md#steps).\n' >>"$WORK/r/docs/features/ssh.md"
+expect fail "doc link to a missing file" "links to gone.md#steps" lint_sh
+
+fresh
+printf '\n```nix\nservices.foo = {\n```\n' >>"$WORK/r/docs/features/ssh.md"
 expect fail "nix block in the docs that does not parse" "does not parse" lint_sh
 
 echo "== secret scan"

@@ -47,6 +47,16 @@ let
       factsFile = "modules/hosts/_facts/${name}.nix";
       host = readOr "${src}/${hostFile}";
       facts = readOr "${src}/${factsFile}";
+      # Options that nixos-generate-config writes. They belong in the facts file.
+      hardwareOptions = [
+        "hardware.cpu."
+        "availableKernelModules"
+        "boot.initrd.kernelModules"
+        "boot.kernelModules"
+        "boot.extraModulePackages"
+        "enableRedistributableFirmware"
+      ];
+      handWritten = lib.filter (o: host != null && lib.hasInfix o host) hardwareOptions;
     in
     lib.optional (host == null) "hosts.${name} must be defined in ${hostFile}."
     ++ lib.optional (
@@ -55,6 +65,9 @@ let
     ++ lib.optional (
       host != null && lib.hasInfix "modules.nixos.server" host
     ) "${hostFile} imports the server bundle, but modules/hosts.nix already adds it to every host."
+    ++
+      lib.optional (handWritten != [ ])
+        "${hostFile} sets hardware facts (${toString handWritten}). nixos-anywhere --generate-hardware-config writes them to ${factsFile} at install time. Remove them from ${hostFile}."
     ++ lib.optional (
       facts == null
     ) "${factsFile} is missing. Before the install it contains exactly `{ }`."

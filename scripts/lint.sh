@@ -30,6 +30,18 @@ while IFS=: read -r file line text; do
 	fail "$file:$line imports a .nix file by path. Reference config.flake.modules.nixos.<name> instead: $text"
 done < <(git grep -nE "$path_import" -- 'modules/*.nix' 'modules/**/*.nix' || true)
 
+# Every relative link in the docs points at a tracked file.
+while read -r md; do
+	dir=$(dirname "$md")
+	while read -r target; do
+		path=${target%%#*}
+		[ -n "$path" ] || continue
+		[ -e "$dir/$path" ] && git ls-files --error-unmatch "$dir/$path" >/dev/null 2>&1 && continue
+		[ -d "$dir/$path" ] && continue
+		fail "$md links to $target, which does not exist."
+	done < <(grep -oE '\]\([^)[:space:]]+\)' "$md" | sed -E 's/^\]\((.*)\)$/\1/' | grep -vE '^[a-z]+:' || true)
+done < <(git ls-files '*.md')
+
 # Every nix block in the docs parses.
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

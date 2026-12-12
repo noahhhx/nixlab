@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail if a credential or a private homelab fact is in git. See docs/secrets.md.
+# Fail if a credential or a private homelab fact is in git.
 #
 #   ./scripts/check-secrets.sh           scan every commit, the index, and the work tree
 #   ./scripts/check-secrets.sh --staged  scan only the index (the pre-commit hook)

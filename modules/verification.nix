@@ -57,7 +57,7 @@ in
           pkgs.nixfmt
           pkgs.gitleaks
         ];
-        # Turns on the pre-commit secret check. See docs/secrets.md.
+        # Turns on the pre-commit secret check.
         shellHook = ''
           git config core.hooksPath .githooks
         '';

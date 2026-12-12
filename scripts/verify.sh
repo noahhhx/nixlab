@@ -8,7 +8,8 @@
 #
 # Tiers:
 #   secrets  no credential or private fact is in git (scripts/check-secrets.sh)
-#   lint     text rules: no specialArgs, no path imports, doc nix blocks parse
+#   lint     text rules: no specialArgs, no path imports, doc links resolve,
+#            doc nix blocks parse
 #   fmt      every tracked .nix file is formatted with nixfmt
 #   eval     the whole flake evaluates (nix flake check --no-build), including
 #            the repo rules in modules/lint.nix

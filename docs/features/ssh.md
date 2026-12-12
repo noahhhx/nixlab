@@ -5,7 +5,7 @@ Every server runs OpenSSH. I log in, install, and deploy over it. The `ssh` feat
 ## Why the servers use OpenSSH
 
 - **deploy-rs and nixos-anywhere need it.** Both tools copy a system to the host and run commands there over SSH as `root`.
-- **The host key decrypts secrets.** sops-nix derives each host's age key from `/etc/ssh/ssh_host_ed25519_key`. No extra key has to be copied to a host. See [secrets.md](../secrets.md).
+- **The host key decrypts secrets.** sops-nix derives each host's age key from `/etc/ssh/ssh_host_ed25519_key`. No extra key has to be copied to a host. `.sops.yaml` lists the host's age key.
 - **It works without the tailnet.** nixos-anywhere installs a machine before it has joined the tailnet, so the first login goes over the LAN. Tailscale SSH could not do that.
 
 ## What the module sets
