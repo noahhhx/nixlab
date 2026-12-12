@@ -228,17 +228,30 @@ let
   # Feature pages sit in docs/features/, or one group directory below it,
   # such as docs/features/hermes/. Paths are relative to docs/features/.
   featureDir = "${src}/docs/features";
-  featureGroups = lib.attrNames (
-    lib.filterAttrs (_: t: t == "directory") (
-      if builtins.pathExists featureDir then builtins.readDir featureDir else { }
-    )
-  );
-  mdIn =
-    dir:
-    lib.filter (f: lib.hasSuffix ".md" f && f != "README.md") (
-      lib.attrNames (lib.filterAttrs (_: t: t == "regular") (builtins.readDir "${featureDir}/${dir}"))
-    );
-  featurePages = mdIn "." ++ lib.concatMap (g: map (f: "${g}/${f}") (mdIn g)) featureGroups;
+  allPages =
+    let
+      walk =
+        rel:
+        let
+          entries =
+            if builtins.pathExists "${featureDir}/${rel}" then builtins.readDir "${featureDir}/${rel}" else { };
+        in
+        lib.concatLists (
+          lib.mapAttrsToList (
+            n: t:
+            if t == "directory" then
+              walk "${rel}${n}/"
+            else if t == "regular" && lib.hasSuffix ".md" n && n != "README.md" then
+              [ "${rel}${n}" ]
+            else
+              [ ]
+          ) entries
+        );
+    in
+    walk "";
+  depthOf = p: lib.length (lib.splitString "/" p);
+  featurePages = lib.filter (p: depthOf p <= 2) allPages;
+  deepPages = lib.filter (p: depthOf p > 2) allPages;
   pageOf =
     name:
     lib.findFirst (p: p == "${name}.md" || lib.hasSuffix "/${name}.md" p) "${name}.md" featurePages;
@@ -278,11 +291,28 @@ let
     p: "docs/features/${p} documents no module. Remove it, or name it after a modules.nixos feature."
   ) (lib.filter (p: !(nixos ? ${lib.removeSuffix ".md" (baseNameOf p)})) featurePages);
 
+  deepPageErrors = map (
+    p:
+    "docs/features/${p} sits more than one directory below docs/features/. Move it up to docs/features/ or to one group directory."
+  ) deepPages;
+
+  duplicatePageErrors =
+    let
+      names = lib.unique (map baseNameOf featurePages);
+      pagesNamed = n: lib.filter (p: baseNameOf p == n) featurePages;
+    in
+    map (
+      n:
+      "docs/features has more than one page named ${n}: ${lib.concatStringsSep ", " (pagesNamed n)}. Keep one."
+    ) (lib.filter (n: lib.length (pagesNamed n) > 1) names);
+
   errors =
     lib.concatMap hostErrors (lib.attrNames config.hosts)
     ++ fileErrors
     ++ lib.concatMap featureErrors (lib.subtractLists plumbing (lib.attrNames nixos))
-    ++ orphanPageErrors;
+    ++ orphanPageErrors
+    ++ deepPageErrors
+    ++ duplicatePageErrors;
 in
 {
   perSystem =
