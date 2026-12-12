@@ -1,6 +1,6 @@
 # Hermes brain
 
-The agent keeps its identity and what it learns in a private git repo, the brain repo. The `hermes-brain` feature lives in `modules/services/hermes-brain.nix`. It clones the repo before the agent first starts, and it syncs the repo with the agent's files every hour. After a reinstall, the agent comes back with its identity, memory, skills, and scheduled jobs. The feature needs the `hermes` feature, and it imports it.
+The agent keeps its identity and what it learns in a private git repo, the brain repo. The `hermes-brain` feature lives in `modules/services/hermes-brain.nix`. It clones the repo before the agent first starts, and it syncs the repo with the agent's files every hour. After a reinstall, the agent comes back with its identity, memory, skills, and scheduled jobs. The feature needs the [hermes feature](hermes.md), and it imports it.
 
 ## Why the agent uses a git repo
 
@@ -55,7 +55,7 @@ The module adds two options:
 
 - **No secret and no personal content.** The deploy key is in the sops file under the key `hermes-brain-deploy-key`. The repo's URL is public.
 - **No restart of the agent.** A changed `SOUL.md` reaches HERMES_HOME at the next sync. The agent reads it when it starts, so run `systemctl restart hermes-agent` to apply it.
-- **No sessions and no sign-in state.** `state.db`, `auth.json`, and `mcp-tokens/` are not in git. `hermes-backup` covers them.
+- **No sessions and no sign-in state.** `state.db`, `auth.json`, and `mcp-tokens/` are not in git. [hermes-backup](hermes-backup.md) covers them.
 - **No recovery from a conflict.** A conflict needs a person.
 
 ## What depends on the brain

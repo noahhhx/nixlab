@@ -1,11 +1,11 @@
 # Hermes
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) is a personal assistant that talks to me on Discord and in a web app. The `hermes` feature runs it as a systemd service. It lives in `modules/services/hermes.nix`. No host uses it yet. The `hermes-agent` host will add it, together with `hermes-brain`, `hermes-backup`, and `egress-lockdown`.
+[Hermes Agent](https://hermes-agent.nousresearch.com) is a personal assistant that talks to me on Discord and in a web app. The `hermes` feature runs it as a systemd service. It lives in `modules/services/hermes.nix`. No host uses it yet. The `hermes-agent` host will add it, together with [hermes-brain](hermes-brain.md), [hermes-backup](hermes-backup.md), and [egress-lockdown](egress-lockdown.md).
 
 ## Why the servers use Hermes
 
 - **The module writes the configuration.** The `hermes-agent` flake input has a NixOS module. It renders `config.yaml` and `.env` from Nix and runs Hermes as the hardened `hermes-agent.service`.
-- **Native mode, not a container.** A container's writable layer holds whatever the agent installs. It is in no repo and is lost when the container is recreated. Native mode keeps everything in `/var/lib/hermes`, where `hermes-backup` can reach it.
+- **Native mode, not a container.** A container's writable layer holds whatever the agent installs. It is in no repo and is lost when the container is recreated. Native mode keeps everything in `/var/lib/hermes`, where [hermes-backup](hermes-backup.md) can reach it.
 - **The agent still gets root.** The service runs with `NoNewPrivileges` and `ProtectSystem=strict`, so `sudo` cannot work inside it. Its terminal tool therefore connects over SSH to a separate `agent` user, which has passwordless `sudo`. The Hermes process stays hardened, and its commands run unrestricted.
 
 ## What the module sets
@@ -35,7 +35,7 @@
 
 The module adds two options:
 
-- `nixlab.hermes.secretsFile` is the sops file for the host. The host sets it. The `hermes-brain` and `hermes-backup` features read their secrets from the same file.
+- `nixlab.hermes.secretsFile` is the sops file for the host. The host sets it. The [hermes-brain](hermes-brain.md) and [hermes-backup](hermes-backup.md) features read their secrets from the same file.
 - `nixlab.hermes.model` is the model ID. It has no default, so no personal choice is in the repo.
 
 The sops file holds a `hermes-env` key. Its value is an environment file:
@@ -54,16 +54,16 @@ HERMES_DASHBOARD_BASIC_AUTH_SECRET=...
 - **No firewall rule for the web app.** Port 9120 is closed on the LAN. The `tailscale` feature trusts `tailscale0`, so tailnet devices reach it. See [tailscale.md](tailscale.md).
 - **No Discord, model, or sign-in values.** They are secrets. They come from the sops file.
 - **No container and no `backend.mode`.** `backend.mode` starts a separate dashboard process, which is not the web app.
-- **No memory or identity.** The module's `hermesHomeFiles` option rewrites a file on every deploy, so it would erase what the agent learned. `hermes-brain` owns `SOUL.md`, memories, skills, and cron jobs.
+- **No memory or identity.** The module's `hermesHomeFiles` option rewrites a file on every deploy, so it would erase what the agent learned. [hermes-brain](hermes-brain.md) owns `SOUL.md`, memories, skills, and cron jobs.
 - **No `ProtectSystem` or `NoNewPrivileges` change.** The agent's root comes from the SSH terminal, not from loosening the unit.
 - **No host.** A host file that imports this feature does not exist yet.
 
 ## What depends on Hermes
 
-- **hermes-brain and hermes-backup.** Both import this module and use its user, state directory, and package.
+- **[hermes-brain](hermes-brain.md) and [hermes-backup](hermes-backup.md).** Both import this module and use its user, state directory, and package.
 - **The `users` feature.** `agent` needs passwordless `sudo`, which `users` sets for `wheel`.
 - **The `ssh` feature.** The terminal logs in to `sshd` on the same machine. `ssh` turns off password logins, which this feature does not need.
-- **`vm-test-hermes`.** `vmTests.hermes` in `modules/services/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, and that `hermes` can run `sudo true` as `agent` over SSH.
+- **`vm-test-hermes`.** `modules/checks/vm-test-hermes.nix` boots all four agent features in one VM, with a dummy environment file and a second machine on a private address. `vmTests.hermes` in `modules/services/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, that the web app answers on the machine's own name while the LAN cannot reach it, and that `hermes` can run `sudo true` as `agent` over SSH. Run it with `./scripts/verify.sh vm`.
 
 ## Common tasks
 
