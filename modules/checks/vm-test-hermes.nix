@@ -42,6 +42,14 @@ in
             ];
             nixlab.hermes.model = "test-model";
 
+            # A global-style IPv6 address, as a home network's router would hand out.
+            networking.interfaces.eth1.ipv6.addresses = [
+              {
+                address = "2001:db8::1";
+                prefixLength = 64;
+              }
+            ];
+
             # The brain remote is a bare repo on the same disk, with the files that the repo owns.
             nixlab.hermesBrain = {
               repo = "/srv/brain-remote.git";
@@ -94,6 +102,12 @@ in
           { pkgs, ... }:
           {
             system.stateVersion = "26.05";
+            networking.interfaces.eth1.ipv6.addresses = [
+              {
+                address = "2001:db8::2";
+                prefixLength = 64;
+              }
+            ];
             services.nginx = {
               enable = true;
               virtualHosts.default = {

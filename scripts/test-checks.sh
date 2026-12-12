@@ -181,7 +181,7 @@ fresh
 echo "address = \"192.0.2.10\"; owner = \"someone@example.com\";" >"$WORK/r/docs/example.txt"
 expect pass "reserved example values pass" "" scan
 
-for leak in "$ip" "$user@$dom" "mini1.tail1234.$ts.net" "$v6:a1e0::1" "AKIA$key"; do
+for leak in "$ip" "$user@$dom" "mini1.tail1234.$ts.net" "$v6:a1e0:ab12:4843:cd96:6258:9e1b" "AKIA$key"; do
 	fresh
 	echo "value = \"$leak\";" >"$WORK/r/modules/leak.txt"
 	expect fail "leak: ${leak:0:6}..." "leaks found" scan
