@@ -130,12 +130,28 @@
     machine.succeed("systemctl is-active hermes-agent.service")
     assert machine.succeed("systemctl show -p NRestarts --value hermes-agent.service").strip() == "0"
 
-    # The web app answers to the machine's own name. Without a network the gateway stays in
-    # its starting state, so the answer can be 503. A bad Host header would get a 4xx instead.
-    # The firewall keeps the LAN out.
+    # The web app answers to the machine's own name, and it requires a sign-in. A bad Host header would get a 4xx
+    # from every path. Without a session the API answers 401 and a page redirects to /login. With the dummy
+    # credentials from the environment file, a sign-in works and the session is accepted. The firewall keeps the LAN out.
     machine.wait_for_open_port(9120)
-    code = machine.succeed("curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://machine:9120/").strip()
-    assert code in ["200", "302", "401", "503"], code
+    web = "http://machine:9120"
+
+    def web_get(path, opts=""):
+        out = machine.succeed("curl -s -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 10 " + opts + " " + web + path)
+        return out.split(" ", 1)[0], out.split(" ", 1)[1].strip()
+
+    machine.wait_until_succeeds("curl -s -o /dev/null -w '%{http_code}' --max-time 10 " + web + "/api/auth/me | grep -qx 401", timeout=120)
+    status, location = web_get("/")
+    assert status == "302" and "/login" in location, (status, location)
+    machine.succeed(
+        "curl -sf --max-time 10 -c /tmp/web-jar -H 'Content-Type: application/json'"
+        " -d '{\"provider\":\"basic\",\"username\":\"test\",\"password\":\"test\"}' " + web + "/auth/password-login"
+    )
+    assert web_get("/api/auth/me", "-b /tmp/web-jar")[0] == "200"
+    machine.fail(
+        "curl -sf --max-time 10 -H 'Content-Type: application/json'"
+        " -d '{\"provider\":\"basic\",\"username\":\"test\",\"password\":\"wrong\"}' " + web + "/auth/password-login"
+    )
     peer.succeed("nc -z machine 22")
     peer.fail("curl -sS --max-time 5 http://machine:9120/")
 

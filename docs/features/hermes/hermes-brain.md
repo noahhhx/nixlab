@@ -59,7 +59,9 @@ The module adds two options:
 - **No secret and no personal content.** The deploy key is in the sops file under the key `hermes-brain-deploy-key`. The repo's URL is public.
 - **No restart of the agent.** A changed `SOUL.md` reaches HERMES_HOME at the next sync. The agent reads it when it starts, so run `systemctl restart hermes-agent` to apply it.
 - **No sessions and no sign-in state.** `state.db`, `auth.json`, and `mcp-tokens/` are not in git. [hermes-backup](hermes-backup.md) covers them.
-- **No recovery from a conflict.** A conflict needs a person.
+- **No recovery from a conflict.** A conflict needs a person. See "Resolve a conflict" below.
+- **No protection from a rewrite of the history.** GitHub's protection against a force-push is not available on this private repo, because it is on the free plan. Rulesets return 403 "Upgrade to GitHub Pro". The deploy key has write access, so an agent that turned hostile could rewrite the brain's history. The nightly zip of [hermes-backup](hermes-backup.md) and the clones on the laptop are the copies that survive. Keep a clone on the laptop, and pull it now and then.
+- **No edits to `memories/` from the laptop.** The agent's paths flow one way. An edit to `memories/` in a clone is replaced by the host's copy at the next sync, and a change to `seed/USER.md` does nothing after the first bootstrap. To change a memory, edit it on the host, in HERMES_HOME.
 
 ## What depends on the brain
 
@@ -72,5 +74,26 @@ The module adds two options:
 
 - To create the brain repo, make a private repo with `SOUL.md`, `seed/USER.md`, and a `.gitignore`. Add a deploy key with write access, and store the private key in the sops file as `hermes-brain-deploy-key`.
 - To change the agent's identity, edit `SOUL.md` in a clone on the laptop and push. Run `systemctl start hermes-brain-sync`, then `systemctl restart hermes-agent`.
+- Resolve a conflict. Run git as `hermes`, with the deploy key, and never as root. A root-owned object or index file in the checkout makes every later sync fail, and the push needs the key. Define the command, then rebase by hand:
+
+  ```
+  bgit() {
+    sudo -u hermes env HOME=/var/lib/hermes GIT_EDITOR=true \
+      GIT_SSH_COMMAND='ssh -i /run/secrets/hermes-brain-deploy-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes' \
+      GIT_AUTHOR_NAME=hermes-agent GIT_AUTHOR_EMAIL=hermes-agent@localhost \
+      GIT_COMMITTER_NAME=hermes-agent GIT_COMMITTER_EMAIL=hermes-agent@localhost \
+      git -C /var/lib/hermes/brain "$@"
+  }
+  bgit pull --rebase origin main
+  # Edit the conflicted files as hermes, for example with: sudo -u hermes nano /var/lib/hermes/brain/memories/MEMORY.md
+  bgit add memories skills cron/jobs.json
+  bgit rebase --continue
+  bgit push origin HEAD:main
+  sudo -u hermes rsync -r /var/lib/hermes/brain/memories/ /var/lib/hermes/.hermes/memories/
+  sudo -u hermes rsync -r /var/lib/hermes/brain/skills/ /var/lib/hermes/.hermes/skills/
+  systemctl start hermes-brain-sync
+  ```
+
+  The two `rsync` lines come before the sync, because the sync copies from HERMES_HOME into the checkout, and the old files there would undo the merge.
 - To sync now, run `systemctl start hermes-brain-sync`.
 - To see what the agent learned, run `git log -p` in the brain repo.

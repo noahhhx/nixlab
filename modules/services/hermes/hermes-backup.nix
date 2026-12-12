@@ -39,12 +39,29 @@ in
           hermes backup -o "$zip"
 
           if [ "$RESTIC" = 1 ]; then
-            restic cat config >/dev/null 2>&1 || restic init
+
+            # Only a missing repository (exit code 10) is created. A network,
+            # credential, or lock failure must not end in a confusing init error.
+            rc=0
+            restic cat config >/dev/null 2>&1 || rc=$?
+            case $rc in
+              0) ;;
+              10) restic init ;;
+              *)
+                echo "hermes-backup: cannot read the restic repository (exit code $rc)" >&2
+                exit "$rc"
+                ;;
+            esac
+
             restic backup --tag hermes "$zip"
+
             # Every zip has its own path, so the default grouping by host and
             # path would put each snapshot in a group of one and keep them all.
+            # With no retention flags the host does not prune, for credentials that cannot delete.
             read -ra keep <<<"$RESTIC_KEEP"
-            restic forget --prune --tag hermes --group-by host,tags "''${keep[@]}"
+            if [ "''${#keep[@]}" -gt 0 ]; then
+              restic forget --prune --tag hermes --group-by host,tags "''${keep[@]}"
+            fi
           fi
 
           # With restic on, this runs only after the upload worked.
@@ -87,13 +104,19 @@ in
               "--keep-weekly 4"
               "--keep-monthly 6"
             ];
-            description = "The retention flags for `restic forget`. Snapshots are grouped by host and tag, so each rule counts all the zips.";
+            description = "The retention flags for `restic forget`. Snapshots are grouped by host and tag, so each rule counts all the zips. With an empty list the host never forgets or prunes, which fits credentials that cannot delete. Prune from another machine then.";
           };
+
+          useEnvironmentSecret = lib.mkEnableOption "the hermes-restic-env secret, for a repository that needs credentials such as AWS_ACCESS_KEY_ID. A repository on the local disk needs none, and then the sops file need not hold the key";
 
           environmentFile = lib.mkOption {
             type = lib.types.nullOr lib.types.str;
-            default = if hasSecrets then config.sops.secrets.hermes-restic-env.path else null;
-            defaultText = lib.literalExpression "the hermes-restic-env secret";
+            default =
+              if hasSecrets && cfg.restic.useEnvironmentSecret then
+                config.sops.secrets.hermes-restic-env.path
+              else
+                null;
+            defaultText = lib.literalExpression "the hermes-restic-env secret, when useEnvironmentSecret is on";
             description = "A runtime path to an environment file with the credentials for the repository, such as AWS_ACCESS_KEY_ID. A repository on the local disk needs none.";
           };
         };
@@ -101,20 +124,24 @@ in
 
       config = {
         # The secrets exist only when restic is on. A repository file and a password file are needed.
-        sops.secrets = lib.mkIf (cfg.restic.enable && hasSecrets) {
-          hermes-restic-repository = {
-            sopsFile = hermes.secretsFile;
-            owner = agent.user;
-          };
-          hermes-restic-password = {
-            sopsFile = hermes.secretsFile;
-            owner = agent.user;
-          };
-          hermes-restic-env = {
-            sopsFile = hermes.secretsFile;
-            owner = agent.user;
-          };
-        };
+        sops.secrets = lib.mkMerge [
+          (lib.mkIf (cfg.restic.enable && hasSecrets) {
+            hermes-restic-repository = {
+              sopsFile = hermes.secretsFile;
+              owner = agent.user;
+            };
+            hermes-restic-password = {
+              sopsFile = hermes.secretsFile;
+              owner = agent.user;
+            };
+          })
+          (lib.mkIf (cfg.restic.enable && hasSecrets && cfg.restic.useEnvironmentSecret) {
+            hermes-restic-env = {
+              sopsFile = hermes.secretsFile;
+              owner = agent.user;
+            };
+          })
+        ];
 
         assertions = [
           {
@@ -129,6 +156,8 @@ in
 
         systemd.services.hermes-backup = {
           description = "Back up HERMES_HOME";
+          after = [ "network-online.target" ];
+          wants = [ "network-online.target" ];
           environment = {
             HOME = agent.stateDir;
             HERMES_HOME = "${agent.stateDir}/.hermes";
