@@ -25,7 +25,11 @@ regex = '''\b(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|
 [[rules.allowlists]]
 description = "Addresses that say nothing about this network."
 regexTarget = "match"
-regexes = ['''^(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|100\.100\.100\.100|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$''']
+regexes = [
+  '''^(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|100\.100\.100\.100|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$''',
+  # The network addresses of the private ranges, which egress-lockdown blocks. They are in RFC 1918 and RFC 3927.
+  '''^(?:10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|169\.254\.0\.0)$''',
+]
 
 [[rules]]
 id = "tailscale-ipv6"

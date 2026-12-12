@@ -4,6 +4,7 @@ Each page documents one feature module: why the servers use it, what the module 
 
 | Page | Module | Hosts |
 |---|---|---|
+| [egress-lockdown.md](egress-lockdown.md) | `modules/networking/egress-lockdown.nix` | Hosts that must not reach the LAN |
 | [hermes-backup.md](hermes-backup.md) | `modules/services/hermes-backup.nix` | Hosts that run Hermes |
 | [hermes-brain.md](hermes-brain.md) | `modules/services/hermes-brain.nix` | Hosts that run Hermes |
 | [hermes.md](hermes.md) | `modules/services/hermes.nix` | Hosts that run Hermes |
