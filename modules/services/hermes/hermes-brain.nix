@@ -95,27 +95,39 @@ in
             copy_file "$HERMES_HOME/cron/jobs.json" "$BRAIN_DIR/cron/jobs.json"
           }
 
+          # The marker says that the copy into HERMES_HOME finished. It lives in
+          # HERMES_HOME, so a wiped HERMES_HOME gets a fresh copy, and no sync
+          # runs against a home that never got one.
+          marker=$HERMES_HOME/.brain-bootstrapped
+
           bootstrap() {
-            if [ -d "$BRAIN_DIR/.git" ]; then
-              echo "hermes-brain: $BRAIN_DIR is already a checkout, nothing to do"
+            if [ -f "$marker" ]; then
+              echo "hermes-brain: HERMES_HOME is already bootstrapped, nothing to do"
               return 0
             fi
 
-            local attempt
-            for attempt in 1 2 3 4 5; do
-              rm -rf "$BRAIN_DIR.new"
-              if git -c init.defaultBranch=main clone --quiet "$BRAIN_REPO" "$BRAIN_DIR.new"; then
-                break
-              fi
-              if [ "$attempt" = 5 ]; then
-                echo "hermes-brain: cannot clone $BRAIN_REPO" >&2
-                exit 1
-              fi
-              sleep 10
-            done
-            rm -rf "$BRAIN_DIR"
-            mv "$BRAIN_DIR.new" "$BRAIN_DIR"
+            # A checkout without a marker is complete, because it moves into
+            # place only after the clone finishes. Anything else is a partial
+            # clone, which is cleared and cloned again.
+            if ! git -C "$BRAIN_DIR" rev-parse --git-dir >/dev/null 2>&1; then
+              local attempt
+              for attempt in 1 2 3 4 5; do
+                rm -rf "$BRAIN_DIR.new"
+                if git -c init.defaultBranch=main clone --quiet "$BRAIN_REPO" "$BRAIN_DIR.new"; then
+                  break
+                fi
+                if [ "$attempt" = 5 ]; then
+                  echo "hermes-brain: cannot clone $BRAIN_REPO" >&2
+                  exit 1
+                fi
+                sleep 10
+              done
+              rm -rf "$BRAIN_DIR"
+              mv "$BRAIN_DIR.new" "$BRAIN_DIR"
+            fi
 
+            # The copy is the last step. The marker is the commit point.
+            mkdir -p "$HERMES_HOME"
             copy_file "$BRAIN_DIR/SOUL.md" "$HERMES_HOME/SOUL.md"
             local dir
             for dir in memories skills; do
@@ -128,11 +140,13 @@ in
             if [ ! -e "$HERMES_HOME/memories/USER.md" ]; then
               copy_file "$BRAIN_DIR/seed/USER.md" "$HERMES_HOME/memories/USER.md"
             fi
+            : >"$marker.new"
+            mv "$marker.new" "$marker"
           }
 
           sync_state() {
-            if [ ! -d "$BRAIN_DIR/.git" ]; then
-              echo "hermes-brain: no checkout in $BRAIN_DIR. Run the bootstrap first." >&2
+            if [ ! -f "$marker" ] || [ ! -d "$BRAIN_DIR/.git" ]; then
+              echo "hermes-brain: HERMES_HOME is not bootstrapped. Run the bootstrap first." >&2
               exit 1
             fi
             cd "$BRAIN_DIR"
@@ -291,12 +305,12 @@ in
     assert machine.succeed(f"stat -c %U {home}/SOUL.md {home}/memories/USER.md").split() == ["hermes", "hermes"]
     machine.wait_for_unit("hermes-agent.service")
 
-    # Bootstrap does nothing when the checkout exists.
+    # Bootstrap does nothing once HERMES_HOME has its marker.
+    machine.succeed(f"test -f {home}/.brain-bootstrapped")
     as_hermes(f"echo local > {checkout}/marker")
     machine.succeed("systemctl restart hermes-brain-bootstrap.service")
     machine.succeed(f"test -f {checkout}/marker")
     machine.wait_for_unit("hermes-agent.service")
-    as_hermes(f"rm {checkout}/marker")
 
     # The agent learns a fact, writes a skill, and keeps a bundled skill. The sync commits the first two.
     as_hermes(f"echo 'learned a fact' > {home}/memories/MEMORY.md")
@@ -326,6 +340,30 @@ in
     machine.succeed("systemctl start hermes-brain-sync.service")
     assert machine.succeed(f"cat {home}/SOUL.md").strip() == "soul v2"
     assert machine.succeed(f"stat -c %U {home}/SOUL.md").strip() == "hermes"
+
+    # A wiped HERMES_HOME must not turn into a push that deletes the memories. Without the marker the sync refuses.
+    remote_head = remote_git("rev-parse HEAD")
+    as_hermes(f"rm -rf {home}/memories && mkdir {home}/memories && rm {home}/.brain-bootstrapped")
+    machine.fail("systemctl start hermes-brain-sync.service")
+    assert remote_git("rev-parse HEAD") == remote_head
+    # The bootstrap copies in again from the checkout, which it keeps, and then the sync keeps the memories.
+    machine.succeed("systemctl restart hermes-brain-bootstrap.service")
+    machine.succeed(f"test -f {checkout}/marker")
+    machine.wait_for_unit("hermes-agent.service")
+    assert machine.succeed(f"cat {home}/memories/MEMORY.md").strip() == "learned a fact"
+    machine.succeed("systemctl start hermes-brain-sync.service")
+    assert remote_git("show HEAD:memories/MEMORY.md").strip() == "learned a fact"
+    as_hermes(f"rm {checkout}/marker")
+
+    # A partial clone is cleared and cloned again.
+    as_hermes(f"rm -rf {home}/memories {home}/.brain-bootstrapped {checkout}/.git {checkout}/marker")
+    machine.fail("systemctl start hermes-brain-sync.service")
+    machine.succeed("systemctl restart hermes-brain-bootstrap.service")
+    machine.succeed(f"test -d {checkout}/.git")
+    assert machine.succeed(f"cat {home}/memories/MEMORY.md").strip() == "learned a fact"
+    machine.succeed("systemctl start hermes-brain-sync.service")
+    assert remote_git("show HEAD:memories/MEMORY.md").strip() == "learned a fact"
+    machine.wait_for_unit("hermes-agent.service")
 
     # A conflict aborts the rebase, keeps the local commit, and fails the unit.
     as_hermes("cd /tmp/laptop && echo 'laptop edit' > memories/MEMORY.md && git -c user.name=me -c user.email=me@example.com commit -qam mem && git push -q origin HEAD")

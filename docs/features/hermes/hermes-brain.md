@@ -26,15 +26,17 @@ A skill ships with Hermes when its name is in `skills/.bundled_manifest`. Files 
 
 | Setting | Effect |
 |---|---|
-| `systemd.services.hermes-brain-bootstrap.serviceConfig.ExecStart` | Runs `hermes-brain bootstrap`. If `/var/lib/hermes/brain` is already a checkout, it does nothing. Otherwise it clones the repo, then copies `SOUL.md`, `memories/`, `skills/`, and `cron/jobs.json` into HERMES_HOME, and seeds `memories/USER.md` if that file is missing. A failed clone is tried five times. |
-| `systemd.services.hermes-brain-sync.serviceConfig.ExecStart` | Runs `hermes-brain sync`, described below. It refuses to run when there is no checkout. |
+| `systemd.services.hermes-brain-bootstrap.serviceConfig.ExecStart` | Runs `hermes-brain bootstrap`. If `HERMES_HOME/.brain-bootstrapped` exists, it does nothing. Otherwise it clones the repo, unless `/var/lib/hermes/brain` is already a complete checkout, and then copies `SOUL.md`, `memories/`, `skills/`, and `cron/jobs.json` into HERMES_HOME, and seeds `memories/USER.md` if that file is missing. The copy is the last step, and it writes the marker. A failed clone is tried five times, and a partial clone is cleared first. |
+| `systemd.services.hermes-brain-sync.serviceConfig.ExecStart` | Runs `hermes-brain sync`, described below. It refuses to run, and exits non-zero, when `HERMES_HOME/.brain-bootstrapped` is missing. |
 | `systemd.timers.hermes-brain-sync.timerConfig.OnCalendar` | `nixlab.hermesBrain.interval`, hourly by default. `timerConfig.Persistent` runs a missed sync at boot, and `timerConfig.RandomizedDelaySec` spreads the start. `timers.hermes-brain-sync.wantedBy` is `timers.target`. |
 | `sops.secrets.hermes-brain-deploy-key.sopsFile` | `nixlab.hermes.secretsFile`. The secret is the private half of a GitHub deploy key with write access to the brain repo only. `hermes-brain-deploy-key.owner` is the `hermes` user. The secret exists only when `nixlab.hermes.secretsFile` is set. |
 | `programs.ssh.knownHosts.github.com.publicKey` | The ed25519 host key that GitHub publishes, so the first clone needs no trust on first use. Check it against `https://api.github.com/meta`. |
 
 Both units are one-shots that run as the `hermes` user, so the files end up owned by `hermes`. Their `serviceConfig.Type`, `serviceConfig.User`, and `serviceConfig.Group` are set for that, and they get `environment.HOME`, `environment.HERMES_HOME`, `environment.BRAIN_REPO`, `environment.BRAIN_DIR`, and `environment.BRAIN_DEPLOY_KEY`. The key path is empty when no secrets file is set. Both wait for `network-online.target` (`hermes-brain-bootstrap.after`, `hermes-brain-bootstrap.wants`, `hermes-brain-sync.wants`) and have a description (`hermes-brain-bootstrap.description`, `hermes-brain-sync.description`).
 
-The bootstrap unit (`hermes-brain-bootstrap.requiredBy`, `hermes-brain-bootstrap.before`) must finish before `hermes-agent.service` starts. If it fails, the agent does not start. An agent that started with an empty identity would sync that empty state to the repo. `serviceConfig.RemainAfterExit` keeps the unit active, so a restart of the agent does not run it again. The sync unit runs after the bootstrap (`hermes-brain-sync.after`).
+The bootstrap unit (`hermes-brain-bootstrap.requiredBy`, `hermes-brain-bootstrap.before`) must finish before `hermes-agent.service` starts. If it fails, the agent does not start. An agent that started with an empty identity would sync that empty state to the repo. `serviceConfig.RemainAfterExit` keeps the unit active, so a restart of the agent does not run it again.
+
+The marker lives in HERMES_HOME and not in the checkout, so that the checkout never counts as done before the copy ends. If the bootstrap stops part way, or HERMES_HOME is wiped while the checkout survives, the next bootstrap copies in again. Without the marker, the sync would see an empty `memories/` and push the deletion of every memory file. After a wipe of HERMES_HOME, run `systemctl restart hermes-brain-bootstrap`. The sync unit runs after the bootstrap (`hermes-brain-sync.after`).
 
 The sync does these steps in order:
 
