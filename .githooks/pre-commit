@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 # Blocks a commit that adds a credential or a private homelab fact.
-# nix develop enables this hook.
+# nix develop enables this hook. See docs/secrets.md.
 exec "$(git rev-parse --show-toplevel)/scripts/check-secrets.sh" --staged

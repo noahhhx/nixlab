@@ -4,7 +4,7 @@ Every server joins my tailnet. I reach the servers, deploy to them, and connect 
 
 ## Why the servers use Tailscale
 
-- **A host name is enough to reach a host.** MagicDNS resolves a host name, such as `mini1`, on every device in the tailnet. deploy-rs connects to that name, so the repo never holds an address. A public repo must not hold one, and `scripts/check-secrets.sh` rejects one.
+- **A host name is enough to reach a host.** MagicDNS resolves a host name, such as `mini1`, on every device in the tailnet. deploy-rs connects to that name, so the repo never holds an address. A public repo must not hold one. [secrets.md](../secrets.md) explains why.
 - **The home router opens no port.** The home connection accepts no inbound traffic. Tailscale connects outbound and gets through NAT, so I can deploy from outside the house.
 - **Only my devices get in.** Tailscale encrypts traffic with WireGuard. A device must be logged in to my tailnet to send any traffic to a server.
 - **The rest of the homelab is already on it.** The laptop, the Windows PC, and the VPS are tailnet members. The VPS reaches home services over the tailnet today. A service that moves to a new server stays reachable the same way, with no new network setup.
@@ -29,7 +29,7 @@ Because `tailscale0` is trusted, the tailnet access controls are the only filter
 ## What depends on Tailscale
 
 - **deploy-rs.** `hosts.<name>.deploy.hostname` defaults to the host name, which MagicDNS resolves. To use another address, see [Use a different deploy address](../add-a-host.md#use-a-different-deploy-address).
-- **The secret rules.** Tailscale addresses and the tailnet domain are private facts. Refer to a host by its MagicDNS name. `.gitleaks.toml` flags both.
+- **The secret rules.** Tailscale addresses and the tailnet domain are private facts. Refer to a host by its MagicDNS name. See [secrets.md](../secrets.md).
 - **SSH.** Port 22 is open on every interface, so nixos-anywhere can install over the LAN. [ssh.md](ssh.md) notes the plan to restrict port 22 to `tailscale0` once every host is on the tailnet.
 - **The VM test.** `vmTests.tailscale` in `modules/networking/tailscale.nix` checks that `tailscaled.service` starts. `vm-test-server` runs it. The test VM has no internet access, so the test cannot check that a host joins the tailnet.
 
