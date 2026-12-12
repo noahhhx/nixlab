@@ -44,8 +44,9 @@
           addToSystemPackages = true;
           environmentFiles = lib.optional (cfg.secretsFile != null) config.sops.secrets.hermes-env.path;
 
-          # The terminal runs ssh and nothing else of openssh.
-          extraPackages = [ pkgs.openssh ];
+          # The Hermes wrapper brings its own ssh. The terminal backend copies
+          # skills to the agent user, and back, with tar pipes.
+          extraPackages = [ pkgs.gnutar ];
 
           environment = {
             TERMINAL_SSH_HOST = "localhost";
@@ -119,6 +120,8 @@
     };
 
   vmTests.hermes = ''
+    import shlex
+
     machine.wait_for_unit("hermes-agent.service")
     machine.succeed("hermes --version")
 
@@ -143,5 +146,41 @@
         " -o BatchMode=yes -o StrictHostKeyChecking=accept-new agent@localhost sudo true"
     )
     assert machine.succeed("stat -c '%U %a' /var/lib/hermes/.ssh/id_ed25519").strip() == "hermes 600"
+
+    # The real SSH terminal backend, run in the sandbox and with the environment of the service. The
+    # service's PATH and settings come from systemctl, and the Hermes wrapper's own PATH comes from
+    # the wrapper script. The backend uploads a skill with a tar pipe, runs `sudo true` as the agent
+    # user, and downloads the agent's files again when it closes.
+    check = (
+        "import logging\n"
+        "logging.basicConfig(level=logging.WARNING)\n"
+        "from terminal_backends.ssh import SSHEnvironment\n"
+        "env = SSHEnvironment('localhost', 'agent', cwd='~', key_path='/var/lib/hermes/.ssh/id_ed25519')\n"
+        "try:\n"
+        "    r = env.execute('sudo true && echo sudo-ok && id -un')\n"
+        "    print(r)\n"
+        "    assert r['returncode'] == 0 and 'sudo-ok' in r['output'] and 'agent' in r['output'], r\n"
+        "finally:\n"
+        "    env.cleanup()\n"
+    )
+    machine.succeed("mkdir -p /etc/ssh-check && cat > /etc/ssh-check/check.py <<'EOF'\n" + check + "EOF")
+    machine.succeed(
+        "sed 's|^exec .*|exec \"$HERMES_PYTHON\" /etc/ssh-check/check.py|' $(readlink -f $(command -v hermes)) > /etc/ssh-check/run"
+        " && chmod 755 /etc/ssh-check/run"
+    )
+    machine.succeed("sudo -u hermes bash -c 'mkdir -p /var/lib/hermes/.hermes/skills/m3check && echo skill > /var/lib/hermes/.hermes/skills/m3check/SKILL.md'")
+    unit_env = shlex.split(machine.succeed("systemctl show -p Environment --value hermes-agent.service"))
+    assert any(e.startswith("PATH=") for e in unit_env), unit_env
+    out = machine.succeed(
+        "systemd-run --wait --pipe --collect -p User=hermes -p Group=hermes -p UMask=0007"
+        " -p NoNewPrivileges=yes -p ProtectSystem=strict -p PrivateTmp=yes"
+        " -p ReadWritePaths=/var/lib/hermes -p WorkingDirectory=/var/lib/hermes"
+        + "".join(" --setenv=" + shlex.quote(e) for e in unit_env)
+        + " /etc/ssh-check/run 2>&1"
+    )
+    assert "sudo-ok" in out, out
+    assert "sync failed" not in out and "Traceback" not in out, out
+    assert machine.succeed("cat /home/agent/.hermes/skills/m3check/SKILL.md").strip() == "skill"
+    machine.succeed("rm -rf /var/lib/hermes/.hermes/skills/m3check /home/agent/.hermes /etc/ssh-check")
   '';
 }

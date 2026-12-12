@@ -15,7 +15,7 @@
 | `services.hermes-agent.enable = true` | Runs `hermes-agent.service` as the `hermes` user, in native mode, with state in `/var/lib/hermes`. |
 | `services.hermes-agent.addToSystemPackages = true` | Puts the `hermes` command on every user's `PATH` and exports `HERMES_HOME`. Run it as the service user, for example `sudo -u hermes hermes doctor`. |
 | `services.hermes-agent.environmentFiles` | The decrypted `hermes-env` secret, when `nixlab.hermes.secretsFile` is set. It holds the API key, the Discord token and allowlist, and the web app sign-in. |
-| `services.hermes-agent.extraPackages` | Adds `ssh` to the service's `PATH`. The terminal backend needs it. |
+| `services.hermes-agent.extraPackages` | Adds `tar` to the service's `PATH`. The terminal backend copies skills to the `agent` user, and the agent's files back, with `tar -chf - … | ssh … tar xf -`, and the unit's `PATH` has no `tar` otherwise. The `hermes` wrapper already brings its own `ssh`, so the module adds none. |
 | `services.hermes-agent.environment.TERMINAL_SSH_HOST` | `localhost`. |
 | `services.hermes-agent.environment.TERMINAL_SSH_USER` | `agent`. |
 | `services.hermes-agent.environment.TERMINAL_SSH_KEY` | `/var/lib/hermes/.ssh/id_ed25519`, the key that `hermes-ssh-key.service` makes. |
@@ -63,7 +63,7 @@ HERMES_DASHBOARD_BASIC_AUTH_SECRET=...
 - **[hermes-brain](hermes-brain.md) and [hermes-backup](hermes-backup.md).** Both import this module and use its user, state directory, and package.
 - **The `users` feature.** `agent` needs passwordless `sudo`, which `users` sets for `wheel`.
 - **The `ssh` feature.** The terminal logs in to `sshd` on the same machine. `ssh` turns off password logins, which this feature does not need.
-- **`vm-test-hermes`.** `modules/checks/vm-test-hermes.nix` boots all four agent features in one VM, with a dummy environment file and a second machine on a private address. `vmTests.hermes` in `modules/services/hermes/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, that the web app answers on the machine's own name while the LAN cannot reach it, and that `hermes` can run `sudo true` as `agent` over SSH. Run it with `./scripts/verify.sh vm`.
+- **`vm-test-hermes`.** `modules/checks/vm-test-hermes.nix` boots all four agent features in one VM, with a dummy environment file and a second machine on a private address. `vmTests.hermes` in `modules/services/hermes/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, that the web app answers on the machine's own name while the LAN cannot reach it, and that `hermes` can run `sudo true` as `agent` over SSH. It also runs Hermes's real SSH backend in a `systemd-run` sandbox (`NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`) with the service's environment. The backend uploads a skill through the tar pipe and runs `sudo true` as `agent`. Run it with `./scripts/verify.sh vm`.
 
 ## Common tasks
 
