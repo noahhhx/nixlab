@@ -41,7 +41,10 @@ in
           if [ "$RESTIC" = 1 ]; then
             restic cat config >/dev/null 2>&1 || restic init
             restic backup --tag hermes "$zip"
-            restic forget --prune --tag hermes --keep-daily 7 --keep-weekly 4 --keep-monthly 6
+            # Every zip has its own path, so the default grouping by host and
+            # path would put each snapshot in a group of one and keep them all.
+            read -ra keep <<<"$RESTIC_KEEP"
+            restic forget --prune --tag hermes --group-by host,tags "''${keep[@]}"
           fi
 
           # With restic on, this runs only after the upload worked.
@@ -75,6 +78,16 @@ in
             default = if hasSecrets then config.sops.secrets.hermes-restic-password.path else null;
             defaultText = lib.literalExpression "the hermes-restic-password secret";
             description = "A runtime path to a file that holds the restic password.";
+          };
+
+          keep = lib.mkOption {
+            type = lib.types.listOf lib.types.str;
+            default = [
+              "--keep-daily 7"
+              "--keep-weekly 4"
+              "--keep-monthly 6"
+            ];
+            description = "The retention flags for `restic forget`. Snapshots are grouped by host and tag, so each rule counts all the zips.";
           };
 
           environmentFile = lib.mkOption {
@@ -123,6 +136,7 @@ in
             BACKUP_DIR = backupDir;
             RETENTION_DAYS = toString cfg.retentionDays;
             RESTIC = if cfg.restic.enable then "1" else "0";
+            RESTIC_KEEP = lib.concatStringsSep " " cfg.restic.keep;
             RESTIC_REPOSITORY_FILE = lib.mkIf cfg.restic.enable cfg.restic.repositoryFile;
             RESTIC_PASSWORD_FILE = lib.mkIf cfg.restic.enable cfg.restic.passwordFile;
           };
@@ -166,10 +180,19 @@ in
     assert len(new) == 1, new
     assert machine.succeed(f"head -c 2 {new[0]}") == "PK"
     assert machine.succeed(f"stat -c %U {new[0]}").strip() == "hermes"
-    snapshots = machine.succeed(
-        "sudo -u hermes env RESTIC_REPOSITORY_FILE=/etc/hermes-test/restic-repo"
-        " RESTIC_PASSWORD_FILE=/etc/hermes-test/restic-password restic snapshots --json"
-    )
-    assert snapshots.count('"short_id"') == 1, snapshots
+    def snapshot_count():
+        out = machine.succeed(
+            "sudo -u hermes env RESTIC_REPOSITORY_FILE=/etc/hermes-test/restic-repo"
+            " RESTIC_PASSWORD_FILE=/etc/hermes-test/restic-password restic snapshots --json"
+        )
+        return out.count('"short_id"')
+
+    assert snapshot_count() == 1
+
+    # Every run backs up a zip with a new name. The test keeps one snapshot, so the second run must forget the first.
+    machine.sleep(2)
+    machine.succeed("systemctl start hermes-backup.service")
+    assert len(machine.succeed(f"ls {backups}/2*.zip").split()) == 2
+    assert snapshot_count() == 1
   '';
 }

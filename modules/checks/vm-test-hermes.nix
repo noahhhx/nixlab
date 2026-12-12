@@ -78,6 +78,7 @@ in
               enable = true;
               repositoryFile = "/etc/hermes-test/restic-repo";
               passwordFile = "/etc/hermes-test/restic-password";
+              keep = [ "--keep-last 1" ];
             };
             environment.etc."hermes-test/restic-repo".text = "/var/lib/hermes/restic-test";
             environment.etc."hermes-test/restic-password".text = "not-a-password";

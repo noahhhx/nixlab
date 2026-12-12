@@ -12,7 +12,7 @@ A nightly backup of everything the agent keeps. The `hermes-backup` feature live
 
 | Setting | Effect |
 |---|---|
-| `systemd.services.hermes-backup.serviceConfig.ExecStart` | Runs `hermes backup -o /var/lib/hermes/backups/<timestamp>.zip`, as the `hermes` user, with `HERMES_HOME` set as the Hermes module sets it. With restic on, it then runs `restic backup` on the zip and `restic forget --prune` with 7 daily, 4 weekly, and 6 monthly snapshots. Last, it deletes zips older than `nixlab.hermesBackup.retentionDays`. The first run creates the restic repository if it does not exist. Before the backup it sets the date of any file older than 1980 to 1980. Hermes copies its bundled skills from the Nix store, where every file is dated 1970, and a zip cannot hold that date. Without this, `hermes backup` calls the archive incomplete and exits 1. |
+| `systemd.services.hermes-backup.serviceConfig.ExecStart` | Runs `hermes backup -o /var/lib/hermes/backups/<timestamp>.zip`, as the `hermes` user, with `HERMES_HOME` set as the Hermes module sets it. With restic on, it then runs `restic backup` on the zip and `restic forget --prune --group-by host,tags` with `nixlab.hermesBackup.restic.keep`, which is 7 daily, 4 weekly, and 6 monthly snapshots by default. Every zip has its own path, so restic's default grouping by host and path would keep every snapshot for ever. Last, it deletes zips older than `nixlab.hermesBackup.retentionDays`. The first run creates the restic repository if it does not exist. Before the backup it sets the date of any file older than 1980 to 1980. Hermes copies its bundled skills from the Nix store, where every file is dated 1970, and a zip cannot hold that date. Without this, `hermes backup` calls the archive incomplete and exits 1. |
 | `systemd.timers.hermes-backup.timerConfig.OnCalendar` | `*-*-* 03:00:00`. `timerConfig.Persistent` runs a missed backup at boot, and `timerConfig.RandomizedDelaySec` spreads the start by up to 30 minutes. `timers.hermes-backup.wantedBy` is `timers.target`. |
 | `systemd.tmpfiles.rules` | Makes `/var/lib/hermes/backups` with mode 0700, owned by `hermes`. A zip holds `.env` and `auth.json`. |
 | `sops.secrets.hermes-restic-repository.sopsFile` | `nixlab.hermes.secretsFile`, and only when `restic.enable` is on and that option is set. `hermes-restic-repository.owner` is the `hermes` user. The value is the repository, such as an `s3:` or `b2:` URL. |
@@ -20,12 +20,13 @@ A nightly backup of everything the agent keeps. The `hermes-backup` feature live
 | `sops.secrets.hermes-restic-env.sopsFile` | The same, for an environment file with the repository's credentials. `hermes-restic-env.owner` is `hermes`. |
 | `assertions` | Fails the build if restic is on and the repository or the password has no file. |
 
-The unit also gets `environment.HOME`, `environment.HERMES_HOME`, `environment.HERMES_MANAGED`, `environment.BACKUP_DIR`, `environment.RETENTION_DAYS`, and `environment.RESTIC` (1 when restic is on). With restic on, it gets `environment.RESTIC_REPOSITORY_FILE` and `environment.RESTIC_PASSWORD_FILE`, and `serviceConfig.EnvironmentFile` when there is a credentials file. `serviceConfig.Type`, `serviceConfig.User`, and `serviceConfig.Group` make it a one-shot that runs as `hermes`. It has a `hermes-backup.description`.
+The unit also gets `environment.HOME`, `environment.HERMES_HOME`, `environment.HERMES_MANAGED`, `environment.BACKUP_DIR`, `environment.RETENTION_DAYS`, and `environment.RESTIC` (1 when restic is on), and `environment.RESTIC_KEEP` (the retention flags). With restic on, it gets `environment.RESTIC_REPOSITORY_FILE` and `environment.RESTIC_PASSWORD_FILE`, and `serviceConfig.EnvironmentFile` when there is a credentials file. `serviceConfig.Type`, `serviceConfig.User`, and `serviceConfig.Group` make it a one-shot that runs as `hermes`. It has a `hermes-backup.description`.
 
 The module adds these options:
 
 - `nixlab.hermesBackup.restic.enable` is off by default.
 - `nixlab.hermesBackup.restic.repositoryFile`, `passwordFile`, and `environmentFile` are runtime paths. They default to the three sops secrets above. A host sets them only to use other files, such as a test.
+- `nixlab.hermesBackup.restic.keep` is the list of retention flags for `restic forget`. A test sets one snapshot.
 - `nixlab.hermesBackup.retentionDays` is how long a zip stays on the host. It is 7 days when restic is off and 2 days when it is on.
 
 The sops file holds `hermes-restic-repository`, `hermes-restic-password`, and `hermes-restic-env`. Store the restic password in a password manager too. If the laptop and the host are both lost, sops cannot give it back.
@@ -40,7 +41,7 @@ The sops file holds `hermes-restic-repository`, `hermes-restic-password`, and `h
 
 - **The retention rule.** With restic on, a zip that failed to upload is not deleted at the next run, because the delete step comes after the upload.
 - **The host's disk.** A backup runs in a few seconds today. `state.db` grows with every conversation.
-- **`vm-test-hermes`.** `vmTests.hermes-backup` in `modules/services/hermes/hermes-backup.nix` runs the unit with restic on, against a repository on the local disk, and checks the zip, the snapshot, the directory mode, and the retention.
+- **`vm-test-hermes`.** `vmTests.hermes-backup` in `modules/services/hermes/hermes-backup.nix` runs the unit with restic on, against a repository on the local disk, and checks the zip, the snapshot, the directory mode, and the retention. It runs the unit twice with `--keep-last 1` and checks that the first snapshot is forgotten.
 
 ## Common tasks
 
