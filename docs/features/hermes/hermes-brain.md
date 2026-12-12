@@ -1,6 +1,6 @@
 # Hermes brain
 
-The agent keeps its identity and what it learns in a private git repo, the brain repo. The `hermes-brain` feature lives in `modules/services/hermes-brain.nix`. It clones the repo before the agent first starts, and it syncs the repo with the agent's files every hour. After a reinstall, the agent comes back with its identity, memory, skills, and scheduled jobs. The feature needs the [hermes feature](hermes.md), and it imports it.
+The agent keeps its identity and what it learns in a private git repo, the brain repo. The `hermes-brain` feature lives in `modules/services/hermes/hermes-brain.nix`. It clones the repo before the agent first starts, and it syncs the repo with the agent's files every hour. After a reinstall, the agent comes back with its identity, memory, skills, and scheduled jobs. The feature needs the [hermes feature](hermes.md), and it imports it.
 
 ## Why the agent uses a git repo
 
@@ -63,7 +63,7 @@ The module adds two options:
 - **The agent's start.** `hermes-agent.service` requires the bootstrap.
 - **Enabling it on a host that already has state.** The bootstrap copies the repo over `SOUL.md`, `memories/`, `skills/`, and `cron/jobs.json` in HERMES_HOME. Do it before the agent's first start.
 - **The brain repo's `.gitignore`.** It keeps `.env`, `auth.json`, `mcp-tokens/`, and `state.db*` out of git, in case anything puts them there.
-- **`vm-test-hermes`.** `vmTests.hermes-brain` in `modules/services/hermes-brain.nix` runs the bootstrap, a sync, a `SOUL.md` change, and a conflict against a local bare repo.
+- **`vm-test-hermes`.** `vmTests.hermes-brain` in `modules/services/hermes/hermes-brain.nix` runs the bootstrap, a sync, a `SOUL.md` change, and a conflict against a local bare repo.
 
 ## Common tasks
 

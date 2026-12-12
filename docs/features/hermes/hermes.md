@@ -1,6 +1,6 @@
 # Hermes
 
-[Hermes Agent](https://hermes-agent.nousresearch.com) is a personal assistant that talks to me on Discord and in a web app. The `hermes` feature runs it as a systemd service. It lives in `modules/services/hermes.nix`. No host uses it yet. The `hermes-agent` host will add it, together with [hermes-brain](hermes-brain.md), [hermes-backup](hermes-backup.md), and [egress-lockdown](egress-lockdown.md).
+[Hermes Agent](https://hermes-agent.nousresearch.com) is a personal assistant that talks to me on Discord and in a web app. The `hermes` feature runs it as a systemd service. It lives in `modules/services/hermes/hermes.nix`. No host uses it yet. The `hermes-agent` host will add it, together with [hermes-brain](hermes-brain.md), [hermes-backup](hermes-backup.md), and [egress-lockdown](../egress-lockdown.md).
 
 ## Why the servers use Hermes
 
@@ -51,7 +51,7 @@ HERMES_DASHBOARD_BASIC_AUTH_SECRET=...
 
 ## What the module does not set
 
-- **No firewall rule for the web app.** Port 9120 is closed on the LAN. The `tailscale` feature trusts `tailscale0`, so tailnet devices reach it. See [tailscale.md](tailscale.md).
+- **No firewall rule for the web app.** Port 9120 is closed on the LAN. The `tailscale` feature trusts `tailscale0`, so tailnet devices reach it. See [tailscale.md](../tailscale.md).
 - **No Discord, model, or sign-in values.** They are secrets. They come from the sops file.
 - **No container and no `backend.mode`.** `backend.mode` starts a separate dashboard process, which is not the web app.
 - **No memory or identity.** The module's `hermesHomeFiles` option rewrites a file on every deploy, so it would erase what the agent learned. [hermes-brain](hermes-brain.md) owns `SOUL.md`, memories, skills, and cron jobs.
@@ -63,7 +63,7 @@ HERMES_DASHBOARD_BASIC_AUTH_SECRET=...
 - **[hermes-brain](hermes-brain.md) and [hermes-backup](hermes-backup.md).** Both import this module and use its user, state directory, and package.
 - **The `users` feature.** `agent` needs passwordless `sudo`, which `users` sets for `wheel`.
 - **The `ssh` feature.** The terminal logs in to `sshd` on the same machine. `ssh` turns off password logins, which this feature does not need.
-- **`vm-test-hermes`.** `modules/checks/vm-test-hermes.nix` boots all four agent features in one VM, with a dummy environment file and a second machine on a private address. `vmTests.hermes` in `modules/services/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, that the web app answers on the machine's own name while the LAN cannot reach it, and that `hermes` can run `sudo true` as `agent` over SSH. Run it with `./scripts/verify.sh vm`.
+- **`vm-test-hermes`.** `modules/checks/vm-test-hermes.nix` boots all four agent features in one VM, with a dummy environment file and a second machine on a private address. `vmTests.hermes` in `modules/services/hermes/hermes.nix` checks that the service stays up with no network, that `hermes --version` runs, that the web app answers on the machine's own name while the LAN cannot reach it, and that `hermes` can run `sudo true` as `agent` over SSH. Run it with `./scripts/verify.sh vm`.
 
 ## Common tasks
 

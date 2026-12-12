@@ -28,7 +28,7 @@ Because `tailscale0` is trusted, the tailnet access controls are the only filter
 
 ## Planned: the agent tag
 
-This is planned and not yet applied. The `hermes-agent` host will join with `tag:agent`. The tailnet policy will then replace its allow-all rule with grants. My devices reach each other and `tag:agent`. No grant has `tag:agent` as its source, so the agent starts no connection to any tailnet device. Tailscale filters packets on the receiving node, so root on the agent's host cannot bypass the policy. The policy applies to every device, so it is applied deliberately, after reading the live one. See [hermes.md](hermes.md) for the agent.
+This is planned and not yet applied. The `hermes-agent` host will join with `tag:agent`. The tailnet policy will then replace its allow-all rule with grants. My devices reach each other and `tag:agent`. No grant has `tag:agent` as its source, so the agent starts no connection to any tailnet device. Tailscale filters packets on the receiving node, so root on the agent's host cannot bypass the policy. The policy applies to every device, so it is applied deliberately, after reading the live one. See [hermes.md](hermes/hermes.md) for the agent.
 
 ## What depends on Tailscale
 

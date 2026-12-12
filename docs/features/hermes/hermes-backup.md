@@ -1,6 +1,6 @@
 # Hermes backup
 
-A nightly backup of everything the agent keeps. The `hermes-backup` feature lives in `modules/services/hermes-backup.nix`. It runs `hermes backup`, and it can upload the result to an off-site restic repository. The feature needs the [hermes feature](hermes.md), and it imports it.
+A nightly backup of everything the agent keeps. The `hermes-backup` feature lives in `modules/services/hermes/hermes-backup.nix`. It runs `hermes backup`, and it can upload the result to an off-site restic repository. The feature needs the [hermes feature](hermes.md), and it imports it.
 
 ## Why the servers back up HERMES_HOME
 
@@ -40,7 +40,7 @@ The sops file holds `hermes-restic-repository`, `hermes-restic-password`, and `h
 
 - **The retention rule.** With restic on, a zip that failed to upload is not deleted at the next run, because the delete step comes after the upload.
 - **The host's disk.** A backup runs in a few seconds today. `state.db` grows with every conversation.
-- **`vm-test-hermes`.** `vmTests.hermes-backup` in `modules/services/hermes-backup.nix` runs the unit with restic on, against a repository on the local disk, and checks the zip, the snapshot, the directory mode, and the retention.
+- **`vm-test-hermes`.** `vmTests.hermes-backup` in `modules/services/hermes/hermes-backup.nix` runs the unit with restic on, against a repository on the local disk, and checks the zip, the snapshot, the directory mode, and the retention.
 
 ## Common tasks
 
