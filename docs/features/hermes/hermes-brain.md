@@ -20,7 +20,7 @@ HERMES_HOME holds real files, not links into the checkout. `hermes backup` skips
 | `skills/`, without the skills that ship with Hermes | the agent | HERMES_HOME to repo |
 | `cron/jobs.json` | the agent | HERMES_HOME to repo |
 
-A skill ships with Hermes when its name is in `skills/.bundled_manifest`. Files that start with a dot at the top of `skills/` are Hermes's own bookkeeping, and the sync skips them. The sync also skips `*.lock` files and dot files in `memories/`.
+A skill ships with Hermes when its name is in `skills/.bundled_manifest`. Files that start with a dot at the top of `skills/` are Hermes's own bookkeeping, and the sync skips them. At any depth, the sync skips the directories that Hermes's own skill scan and backup skip: `.git`, `.github`, `.hub`, `.locks`, `.curator_backups`, `.hermes-dist`, `.cache`, `.venv`, `venv`, `node_modules`, `site-packages`, `__pycache__`, `.tox`, `.nox`, `.pytest_cache`, `.mypy_cache`, and `.ruff_cache`, and `*.pyc` files. A skill's own `.git` would otherwise become an empty link in the repo, and `node_modules` would stay in the history for good. The brain repo's `.gitignore` can list the same names as a second guard. The sync also skips `*.lock` files and dot files in `memories/`.
 
 ## What the module sets
 
@@ -40,13 +40,14 @@ The marker lives in HERMES_HOME and not in the checkout, so that the checkout ne
 
 The sync does these steps in order:
 
-1. Copy the agent-owned paths from HERMES_HOME into the checkout. `rsync --delete` is scoped to those paths.
-2. `git add -A`, and commit if anything changed. The message names the number of files and lists them with their status.
-3. `git pull --rebase`. On a conflict, it runs `git rebase --abort`, keeps the local commits, and exits non-zero. The unit fails, and `systemctl --failed` shows it. It never resets and never force-pushes. Resolve the conflict by hand in `/var/lib/hermes/brain`.
-4. Copy `SOUL.md` into HERMES_HOME.
-5. `git push`.
+1. Restore what I own. `git checkout HEAD -- SOUL.md seed README.md .gitignore` puts those paths back to HEAD, for the ones that exist, and `git clean -fd` removes every untracked file outside `memories/`, `skills/`, and `cron/`. The checkout is under the service's `ReadWritePaths`, so the agent can write there. Its writes to my files are discarded and never pushed.
+2. Copy the agent-owned paths from HERMES_HOME into the checkout. `rsync --delete` is scoped to those paths.
+3. Stage only `memories/`, `skills/`, and `cron/jobs.json`, and commit if anything changed. The message names the number of files and lists them with their status.
+4. `git pull --rebase`. On a conflict, it runs `git rebase --abort`, keeps the local commits, and exits non-zero. The unit fails, and `systemctl --failed` shows it. It never resets and never force-pushes. Resolve the conflict by hand in `/var/lib/hermes/brain`.
+5. Restore my files again, then copy `SOUL.md` into HERMES_HOME.
+6. `git push`.
 
-Step 1 comes before the pull so that the rebase starts from a clean tree.
+Steps 2 and 3 come before the pull so that the rebase starts from a clean tree.
 
 The module adds two options:
 
@@ -65,7 +66,7 @@ The module adds two options:
 - **The agent's start.** `hermes-agent.service` requires the bootstrap.
 - **Enabling it on a host that already has state.** The bootstrap copies the repo over `SOUL.md`, `memories/`, `skills/`, and `cron/jobs.json` in HERMES_HOME. Do it before the agent's first start.
 - **The brain repo's `.gitignore`.** It keeps `.env`, `auth.json`, `mcp-tokens/`, and `state.db*` out of git, in case anything puts them there.
-- **`vm-test-hermes`.** `vmTests.hermes-brain` in `modules/services/hermes/hermes-brain.nix` runs the bootstrap, a sync, a `SOUL.md` change, and a conflict against a local bare repo.
+- **`vm-test-hermes`.** `vmTests.hermes-brain` in `modules/services/hermes/hermes-brain.nix` runs the bootstrap, a sync, a `SOUL.md` change, writes by the agent into the checkout, a wiped HERMES_HOME, a partial clone, and a conflict against a local bare repo.
 
 ## Common tasks
 

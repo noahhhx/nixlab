@@ -65,6 +65,10 @@ in
           bundled_excludes() {
             local skills=$HERMES_HOME/skills manifest=$HERMES_HOME/skills/.bundled_manifest
             echo '/.*'
+            # What Hermes's own skill scan and backup skip: version control, dependencies, and caches.
+            printf '%s\n' .git .github .hub .locks .curator_backups .hermes-dist .cache \
+              .venv venv node_modules site-packages __pycache__ '*.pyc' \
+              .tox .nox .pytest_cache .mypy_cache .ruff_cache
             [ -f "$manifest" ] || return 0
             local names md dir name
             names=$(sed 's/:.*//; s/^[[:space:]]*//; s/[[:space:]]*$//' "$manifest")
@@ -144,6 +148,19 @@ in
             mv "$marker.new" "$marker"
           }
 
+          # The paths that I own go back to what HEAD has, and every untracked
+          # file outside the agent's paths goes. The agent can write in the
+          # checkout, and none of that may reach the repo.
+          discard_foreign_changes() {
+            local path
+            for path in SOUL.md seed README.md .gitignore; do
+              if git cat-file -e "HEAD:$path" 2>/dev/null; then
+                git checkout --quiet HEAD -- "$path"
+              fi
+            done
+            git clean --quiet -fd -- . ':(exclude)memories' ':(exclude)skills' ':(exclude)cron'
+          }
+
           sync_state() {
             if [ ! -f "$marker" ] || [ ! -d "$BRAIN_DIR/.git" ]; then
               echo "hermes-brain: HERMES_HOME is not bootstrapped. Run the bootstrap first." >&2
@@ -151,9 +168,17 @@ in
             fi
             cd "$BRAIN_DIR"
 
+            discard_foreign_changes
+
             # Commit the agent's state first, so that the rebase starts from a clean tree.
+            # Only the agent's paths are staged.
             agent_state_to_repo
-            git add -A
+            local path
+            for path in memories skills cron/jobs.json; do
+              if [ -e "$path" ] || git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
+                git add -A -- "$path"
+              fi
+            done
             if ! git diff --cached --quiet; then
               local changes
               changes=$(git diff --cached --name-status)
@@ -183,6 +208,7 @@ in
             esac
 
             # SOUL.md is the one file that flows from the repo into HERMES_HOME.
+            discard_foreign_changes
             copy_file "$BRAIN_DIR/SOUL.md" "$HERMES_HOME/SOUL.md"
 
             git push --quiet origin "HEAD:refs/heads/$branch"
@@ -307,9 +333,9 @@ in
 
     # Bootstrap does nothing once HERMES_HOME has its marker.
     machine.succeed(f"test -f {home}/.brain-bootstrapped")
-    as_hermes(f"echo local > {checkout}/marker")
+    as_hermes(f"echo local > {checkout}/.git/marker")
     machine.succeed("systemctl restart hermes-brain-bootstrap.service")
-    machine.succeed(f"test -f {checkout}/marker")
+    machine.succeed(f"test -f {checkout}/.git/marker")
     machine.wait_for_unit("hermes-agent.service")
 
     # The agent learns a fact, writes a skill, and keeps a bundled skill. The sync commits the first two.
@@ -341,6 +367,25 @@ in
     assert machine.succeed(f"cat {home}/SOUL.md").strip() == "soul v2"
     assert machine.succeed(f"stat -c %U {home}/SOUL.md").strip() == "hermes"
 
+    # The agent writes into the checkout. Noah's files go back to HEAD, strays go, and none of it is pushed.
+    remote_head = remote_git("rev-parse HEAD")
+    as_hermes(f"echo 'agent soul' > {checkout}/SOUL.md && echo 'agent seed' > {checkout}/seed/USER.md && echo stray > {checkout}/stray.txt")
+    as_hermes(f"mkdir -p {checkout}/newdir && echo stray > {checkout}/newdir/file")
+    machine.succeed("systemctl start hermes-brain-sync.service")
+    assert remote_git("rev-parse HEAD") == remote_head
+    assert as_hermes(f"cat {checkout}/SOUL.md").strip() == "soul v2"
+    assert as_hermes(f"cat {checkout}/seed/USER.md").strip() == "seed user"
+    machine.succeed(f"test ! -e {checkout}/stray.txt -a ! -e {checkout}/newdir")
+    assert machine.succeed(f"cat {home}/SOUL.md").strip() == "soul v2"
+
+    # A skill with a git directory, dependencies, and caches syncs without them.
+    as_hermes(f"mkdir -p {home}/skills/heavy/.git {home}/skills/heavy/node_modules/x {home}/skills/heavy/__pycache__ {home}/skills/heavy/.venv {home}/skills/heavy/scripts")
+    as_hermes(f"echo skill > {home}/skills/heavy/SKILL.md && echo code > {home}/skills/heavy/scripts/run.sh")
+    as_hermes(f"echo x > {home}/skills/heavy/.git/HEAD && echo x > {home}/skills/heavy/node_modules/x/i.js && echo x > {home}/skills/heavy/__pycache__/a.pyc && echo x > {home}/skills/heavy/.venv/pyvenv.cfg")
+    machine.succeed("systemctl start hermes-brain-sync.service")
+    files = remote_git("ls-tree -r --name-only HEAD skills/heavy")
+    assert sorted(files.split()) == ["skills/heavy/SKILL.md", "skills/heavy/scripts/run.sh"], files
+
     # A wiped HERMES_HOME must not turn into a push that deletes the memories. Without the marker the sync refuses.
     remote_head = remote_git("rev-parse HEAD")
     as_hermes(f"rm -rf {home}/memories && mkdir {home}/memories && rm {home}/.brain-bootstrapped")
@@ -348,15 +393,15 @@ in
     assert remote_git("rev-parse HEAD") == remote_head
     # The bootstrap copies in again from the checkout, which it keeps, and then the sync keeps the memories.
     machine.succeed("systemctl restart hermes-brain-bootstrap.service")
-    machine.succeed(f"test -f {checkout}/marker")
+    machine.succeed(f"test -f {checkout}/.git/marker")
     machine.wait_for_unit("hermes-agent.service")
     assert machine.succeed(f"cat {home}/memories/MEMORY.md").strip() == "learned a fact"
     machine.succeed("systemctl start hermes-brain-sync.service")
     assert remote_git("show HEAD:memories/MEMORY.md").strip() == "learned a fact"
-    as_hermes(f"rm {checkout}/marker")
+    as_hermes(f"rm {checkout}/.git/marker")
 
     # A partial clone is cleared and cloned again.
-    as_hermes(f"rm -rf {home}/memories {home}/.brain-bootstrapped {checkout}/.git {checkout}/marker")
+    as_hermes(f"rm -rf {home}/memories {home}/.brain-bootstrapped {checkout}/.git")
     machine.fail("systemctl start hermes-brain-sync.service")
     machine.succeed("systemctl restart hermes-brain-bootstrap.service")
     machine.succeed(f"test -d {checkout}/.git")
@@ -366,7 +411,7 @@ in
     machine.wait_for_unit("hermes-agent.service")
 
     # A conflict aborts the rebase, keeps the local commit, and fails the unit.
-    as_hermes("cd /tmp/laptop && echo 'laptop edit' > memories/MEMORY.md && git -c user.name=me -c user.email=me@example.com commit -qam mem && git push -q origin HEAD")
+    as_hermes("cd /tmp/laptop && git pull -q --rebase origin main && echo 'laptop edit' > memories/MEMORY.md && git -c user.name=me -c user.email=me@example.com commit -qam mem && git push -q origin HEAD")
     as_hermes(f"echo 'agent edit' > {home}/memories/MEMORY.md")
     remote_head = remote_git("rev-parse HEAD")
     machine.fail("systemctl start hermes-brain-sync.service")
