@@ -12,7 +12,7 @@ in
   options.vmTests = lib.mkOption {
     type = lib.types.attrsOf lib.types.lines;
     default = { };
-    description = "Python test lines for vm-test-server, keyed by feature. Each server feature sets its own, in its own file.";
+    description = "Python test lines, keyed by feature. vm-test-server runs the lines of each server feature, and vm-test-hermes runs those of the Hermes features. Each feature sets its own, in its own file.";
   };
 
   config.perSystem =

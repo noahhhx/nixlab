@@ -27,7 +27,7 @@ description = "Addresses that say nothing about this network."
 regexTarget = "match"
 regexes = [
   '''^(?:127\.0\.0\.1|0\.0\.0\.0|255\.255\.255\.255|100\.100\.100\.100|192\.0\.2\.\d+|198\.51\.100\.\d+|203\.0\.113\.\d+)$''',
-  # The network addresses of the private and multicast ranges that egress-lockdown blocks (on the hermes branch, and in this branch's history, which the scan covers), and the range that every tailnet shares. They are in RFC 1918, RFC 3927, RFC 5771, and RFC 6598.
+  # The network addresses of the private and multicast ranges that egress-lockdown blocks, and the range that every tailnet shares. They are in RFC 1918, RFC 3927, RFC 5771, and RFC 6598.
   '''^(?:10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0|169\.254\.0\.0|224\.0\.0\.0|100\.64\.0\.0)$''',
 ]
 
