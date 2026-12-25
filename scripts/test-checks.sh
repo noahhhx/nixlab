@@ -137,23 +137,6 @@ echo "# Orphan" >"$WORK/r/docs/features/orphan.md"
 expect fail "page without a module" "documents no module" lint_eval
 
 fresh
-drop_line docs/features/README.md 'hermes/hermes-brain.md'
-expect fail "grouped page without a README row" "has no row for [hermes/hermes-brain.md]" lint_eval
-
-fresh
-echo "# Orphan" >"$WORK/r/docs/features/hermes/orphan.md"
-expect fail "page without a module, in a group" "docs/features/hermes/orphan.md documents no module" lint_eval
-
-fresh
-cp "$WORK/r/docs/features/ssh.md" "$WORK/r/docs/features/hermes/ssh.md"
-expect fail "the same page twice, at the top and in a group" "more than one page named ssh.md" lint_eval
-
-fresh
-mkdir -p "$WORK/r/docs/features/hermes/more"
-cp "$WORK/r/docs/features/hermes/hermes.md" "$WORK/r/docs/features/hermes/more/hermes.md"
-expect fail "page two directories down" "more than one directory below docs/features/" lint_eval
-
-fresh
 mv "$WORK/r/modules/networking/ssh.nix" "$WORK/r/modules/networking/openssh.nix"
 expect fail "file not named after its feature" "Name the file ssh.nix" lint_eval
 

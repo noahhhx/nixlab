@@ -47,9 +47,7 @@ modules/
   verification.nix         formatter, checks, dev shell, vm-test-server
   lint.nix                 repo rules that nix checks
   core/                    the server bundle: base, users, secrets, disko
-  networking/              ssh, tailscale, egress-lockdown
-  services/                hermes, hermes-brain, hermes-backup
-  checks/                  vm-test-hermes
+  networking/              ssh, tailscale
   hosts/                   one file per machine
 .sops.yaml                 who can decrypt each file under secrets/
 .gitleaks.toml             what the secret scan flags

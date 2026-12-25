@@ -24,11 +24,7 @@ Because `tailscale0` is trusted, the tailnet access controls are the only filter
 - **No auth key.** You join each host by hand with `sudo tailscale up`, so no Tailscale credential is in the repo. The host keeps its node key in `/var/lib/tailscale`. A reinstall wipes that directory, and the host must join again.
 - **No Tailscale SSH.** The servers run OpenSSH from the [`ssh` feature](ssh.md). deploy-rs connects to OpenSSH as `root` over the tailnet.
 - **No subnet routes and no exit node.** `services.tailscale.useRoutingFeatures` keeps its default, `"none"`.
-- **No access controls and no key expiry.** Both live in the Tailscale admin console, not in the repo. Disable key expiry for each server, so that a server never drops off the tailnet. No tags or access controls exist yet.
-
-## Planned: the agent tag
-
-This is planned and not yet applied. The `hermes-agent` host will join with `tag:agent`. The tailnet policy will then replace its allow-all rule with grants. My devices reach each other and `tag:agent`. No grant has `tag:agent` as its source, so the agent starts no connection to any tailnet device. Tailscale filters packets on the receiving node, so root on the agent's host cannot bypass the policy. The policy applies to every device, so it is applied deliberately, after reading the live one. See [hermes.md](hermes/hermes.md) for the agent.
+- **No access controls and no key expiry.** Both live in the Tailscale admin console, not in the repo. Disable key expiry for each server, so that a server never drops off the tailnet.
 
 ## What depends on Tailscale
 

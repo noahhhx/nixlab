@@ -11,8 +11,7 @@
 #   lint     text rules: no specialArgs, no path imports, doc links resolve,
 #            doc nix blocks parse
 #   fmt      every tracked .nix file is formatted with nixfmt
-#   eval     the whole flake evaluates (nix flake check --no-build, after
-#            building import-from-derivation paths), including
+#   eval     the whole flake evaluates (nix flake check --no-build), including
 #            the repo rules in modules/lint.nix
 #   selftest every check above fires on a planted violation (scripts/test-checks.sh)
 #   build    every host's system closure and deploy-rs activation builds
@@ -93,10 +92,6 @@ for tier in "${TIERS[@]}"; do
 		;;
 	eval)
 		say eval
-		# The hermes package reads its uv.lock from a built source path (import
-		# from derivation), which --no-build refuses to build. Evaluating every
-		# check's drvPath builds those paths first, on a clean store too.
-		nix eval --raw ".#checks.$SYSTEM" --apply 'cs: builtins.concatStringsSep "\n" (map (n: cs.${n}.drvPath) (builtins.attrNames cs))' >/dev/null
 		nix flake check --no-build
 		;;
 	build)

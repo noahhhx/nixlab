@@ -13,7 +13,7 @@ let
   src = toString self;
 
   # Shared plumbing modules. Every other flake.modules.nixos.<name> is a
-  # feature and needs docs/features/<name>.md or docs/features/<group>/<name>.md.
+  # feature and needs docs/features/<name>.md.
   plumbing = [
     "base"
     "users"
@@ -225,42 +225,10 @@ let
       l: lib.head (lib.splitString " " (lib.head (lib.splitString "`" (lib.removePrefix "| `" l))))
     ) rows;
 
-  # Feature pages sit in docs/features/, or one group directory below it,
-  # such as docs/features/hermes/. Paths are relative to docs/features/.
-  featureDir = "${src}/docs/features";
-  allPages =
-    let
-      walk =
-        rel:
-        let
-          entries =
-            if builtins.pathExists "${featureDir}/${rel}" then builtins.readDir "${featureDir}/${rel}" else { };
-        in
-        lib.concatLists (
-          lib.mapAttrsToList (
-            n: t:
-            if t == "directory" then
-              walk "${rel}${n}/"
-            else if t == "regular" && lib.hasSuffix ".md" n && n != "README.md" then
-              [ "${rel}${n}" ]
-            else
-              [ ]
-          ) entries
-        );
-    in
-    walk "";
-  depthOf = p: lib.length (lib.splitString "/" p);
-  featurePages = lib.filter (p: depthOf p <= 2) allPages;
-  deepPages = lib.filter (p: depthOf p > 2) allPages;
-  pageOf =
-    name:
-    lib.findFirst (p: p == "${name}.md" || lib.hasSuffix "/${name}.md" p) "${name}.md" featurePages;
-
   featureErrors =
     name:
     let
-      relPage = pageOf name;
-      pagePath = "docs/features/${relPage}";
+      pagePath = "docs/features/${name}.md";
       page = readOr "${src}/${pagePath}";
       index = readOr "${src}/docs/features/README.md";
       file = fileOf name;
@@ -274,8 +242,8 @@ let
       ]
     else
       lib.optional (
-        index == null || !(lib.hasInfix "[${relPage}](${relPage})" index)
-      ) "docs/features/README.md has no row for [${relPage}](${relPage})."
+        index == null || !(lib.hasInfix "[${name}.md](${name}.md)" index)
+      ) "docs/features/README.md has no row for [${name}.md](${name}.md)."
       ++ lib.optional (!(lib.hasInfix file page)) "${pagePath} must name its module file, ${file}."
       ++ map (h: "${pagePath} is missing the heading \"${h}\".") (
         lib.filter (h: !(lib.hasInfix "\n${h}" page)) requiredHeadings
@@ -287,32 +255,21 @@ let
         o: "${pagePath} lists `${o}` under \"What the module sets\", but ${file} does not set it."
       ) (lib.filter (o: !(named o)) (tableOptions page));
 
-  orphanPageErrors = map (
-    p: "docs/features/${p} documents no module. Remove it, or name it after a modules.nixos feature."
-  ) (lib.filter (p: !(nixos ? ${lib.removeSuffix ".md" (baseNameOf p)})) featurePages);
-
-  deepPageErrors = map (
-    p:
-    "docs/features/${p} sits more than one directory below docs/features/. Move it up to docs/features/ or to one group directory."
-  ) deepPages;
-
-  duplicatePageErrors =
+  orphanPageErrors =
     let
-      names = lib.unique (map baseNameOf featurePages);
-      pagesNamed = n: lib.filter (p: baseNameOf p == n) featurePages;
+      pages = lib.filter (f: lib.hasSuffix ".md" f && f != "README.md") (
+        lib.attrNames (builtins.readDir "${src}/docs/features")
+      );
     in
     map (
-      n:
-      "docs/features has more than one page named ${n}: ${lib.concatStringsSep ", " (pagesNamed n)}. Keep one."
-    ) (lib.filter (n: lib.length (pagesNamed n) > 1) names);
+      p: "docs/features/${p} documents no module. Remove it, or name it after a modules.nixos feature."
+    ) (lib.filter (p: !(nixos ? ${lib.removeSuffix ".md" p})) pages);
 
   errors =
     lib.concatMap hostErrors (lib.attrNames config.hosts)
     ++ fileErrors
     ++ lib.concatMap featureErrors (lib.subtractLists plumbing (lib.attrNames nixos))
-    ++ orphanPageErrors
-    ++ deepPageErrors
-    ++ duplicatePageErrors;
+    ++ orphanPageErrors;
 in
 {
   perSystem =
