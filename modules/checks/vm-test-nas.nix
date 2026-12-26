@@ -14,7 +14,10 @@ let
             # internet, so a local TLS server stands in for am.i.mullvad.net.
             extraConfig = {
               security.pki.certificateFiles = [ "${fakeMullvadCert}/cert.pem" ];
-              networking.hosts."127.0.0.1" = [ "am.i.mullvad.net" ];
+              networking.hosts."127.0.0.1" = [
+                "am.i.mullvad.net"
+                "www.cloudflare.com"
+              ];
 
               # disko's test VM has 1 GB of memory, and the apps need more.
               zramSwap = {
@@ -37,22 +40,36 @@ let
       mkdir $out
       openssl req -x509 -newkey rsa:2048 -nodes -days 36500 \
         -keyout $out/key.pem -out $out/cert.pem \
-        -subj /CN=am.i.mullvad.net -addext subjectAltName=DNS:am.i.mullvad.net
+        -subj /CN=am.i.mullvad.net \
+        -addext subjectAltName=DNS:am.i.mullvad.net,DNS:www.cloudflare.com
     '';
 
   testScript =
     pkgs:
     let
-      # Answers https://am.i.mullvad.net/json from /tmp/mullvad.json.
+      # Answers https://am.i.mullvad.net/json with the body in /tmp/mullvad.json
+      # and the status in /tmp/mullvad.status, and answers the second,
+      # unrelated check with the status in /tmp/other.status. A missing status
+      # file means 200.
       mullvadServer = pkgs.writeText "fake-mullvad.py" ''
         import http.server
+        import os
         import ssl
+
+
+        def status_of(path):
+            return int(open(path).read()) if os.path.exists(path) else 200
 
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                body = open("/tmp/mullvad.json", "rb").read()
-                self.send_response(200)
+                if self.headers.get("Host", "").startswith("am.i.mullvad.net"):
+                    status = status_of("/tmp/mullvad.status")
+                    body = open("/tmp/mullvad.json", "rb").read()
+                else:
+                    status = status_of("/tmp/other.status")
+                    body = b"ip=192.0.2.1\n"
+                self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -64,6 +81,37 @@ let
         server = http.server.HTTPServer(("127.0.0.1", 443), Handler)
         server.socket = context.wrap_socket(server.socket, server_side=True)
         server.serve_forever()
+      '';
+
+      # A UDP server on port argv[1] that answers any datagram with "pong", over
+      # IPv4 and IPv6. The client sends one and exits 0 only when "pong" comes
+      # back. Its optional third argument is the source address.
+      udpServer = pkgs.writeText "udp-server.py" ''
+        import socket
+        import sys
+
+        s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        s.bind(("::", int(sys.argv[1])))
+        while True:
+            _, peer = s.recvfrom(1024)
+            s.sendto(b"pong", peer)
+      '';
+      udpClient = pkgs.writeText "udp-client.py" ''
+        import socket
+        import sys
+
+        host, port = sys.argv[1], int(sys.argv[2])
+        s = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(3)
+        if len(sys.argv) > 3:
+            s.bind((sys.argv[3], 0))
+        try:
+            s.connect((host, port))
+            s.send(b"ping")
+            sys.exit(0 if s.recv(16) == b"pong" else 1)
+        except OSError:
+            sys.exit(1)
       '';
 
       # `tailscale status` prints /tmp/fake-ts/status.json, and `tailscale set`
@@ -142,10 +190,51 @@ let
       machine.succeed("ip link set veth-lan netns lan")
       machine.succeed("ip addr add 192.0.2.1/24 dev veth-host && ip link set veth-host up")
       machine.succeed("ip netns exec lan sh -c 'ip addr add 192.0.2.2/24 dev veth-lan && ip link set veth-lan up && ip link set lo up'")
+      machine.succeed("ip -6 addr add 2001:db8:1::1/64 dev veth-host nodad")
+      machine.succeed("ip netns exec lan ip -6 addr add 2001:db8:1::2/64 dev veth-lan nodad")
 
+      # Jellyfin answers a LAN client. Its reply leaves with the LAN address, so
+      # the kill switch does not touch it. Jellyfin listens on IPv4 only.
       machine.wait_until_succeeds("ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:8096/health", timeout=120)
-      for port in [8989, 7878, 9696, 5055, 8191, 8080]:
+
+      # The firewall refuses every other port. Whether it refused one is read
+      # from a counter that the test adds at the end of the firewall's input
+      # chain, where a SYN arrives only when no rule accepted it. A connection
+      # that does not answer says nothing, because qBittorrent never answers a
+      # LAN client, even with its port open: the kill switch rejects its
+      # replies.
+      def probe(port):
+          """The number of SYNs to the port that the firewall let fall through."""
+          comment = f"probe-{port}"
+          out = machine.succeed("nft list chain inet nixos-fw input")
+          if comment not in out:
+              machine.succeed(f"nft add rule inet nixos-fw input tcp dport {port} tcp flags syn counter comment {comment}")
+              out = machine.succeed("nft list chain inet nixos-fw input")
+          line = [line for line in out.splitlines() if comment in line][0]
+          match = re.search(r"counter packets (\d+)", line)
+          assert match, line
+          return int(match.group(1))
+
+      def lan_refused(port):
+          before = probe(port)
           machine.fail(f"ip netns exec lan curl -sS --max-time 3 http://192.0.2.1:{port}/")
+          return probe(port) > before
+
+      for port in [8989, 7878, 9696, 5055, 8191, 8080]:
+          assert lan_refused(port), (port, machine.succeed("nft list chain inet nixos-fw input"))
+      # Jellyfin's port is open, so its SYN does not fall through.
+      before = probe(8096)
+      machine.succeed("ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:8096/health")
+      assert probe(8096) == before
+
+      # Open qBittorrent's port in the running ruleset. It still does not answer,
+      # but the firewall no longer refuses it, and the counter shows that. The
+      # next nftables restart takes the rule away again.
+      machine.succeed("nft insert rule inet nixos-fw input-allow tcp dport 8080 accept")
+      assert not lan_refused(8080)
+      machine.succeed("systemctl restart nftables.service")
+      machine.wait_for_unit("qbittorrent.service")
+      assert lan_refused(8080)
 
       # ---- shared group, umask, and hardlinks
 
@@ -207,64 +296,169 @@ let
 
       # ---- the kill switch
       #
-      # The LAN client's namespace serves a page. A process that runs as
-      # qbittorrent must not reach it over the ordinary interface.
+      # The LAN client's namespace serves a page over TCP and answers UDP, over
+      # IPv4 and IPv6. A process that runs as qbittorrent must reach none of
+      # them over the ordinary interface.
 
-      machine.succeed(
-          "systemd-run --unit=lan-http ip netns exec lan "
-          "${pkgs.python3}/bin/python3 -m http.server 8000 --bind 0.0.0.0 --directory /tmp"
-      )
+      python = "${pkgs.python3}/bin/python3"
+      machine.succeed(f"systemd-run --unit=lan-http ip netns exec lan {python} -m http.server 8000 --bind :: --directory /tmp")
+      machine.succeed(f"systemd-run --unit=lan-udp ip netns exec lan {python} ${udpServer} 9000")
+      # A UDP server on the host, for loopback.
+      machine.succeed(f"systemd-run --unit=host-udp {python} ${udpServer} 9001")
       machine.wait_until_succeeds("curl -fsS --max-time 3 http://192.0.2.2:8000/", timeout=30)
+      machine.wait_until_succeeds(f"{python} ${udpClient} 192.0.2.2 9000", timeout=30)
 
       def as_user(user, cmd):
           return f"runuser -u {user} -- {cmd}"
 
-      reach = "curl -fsS --max-time 5 -o /dev/null http://192.0.2.2:8000/"
+      peers = {"v4": "192.0.2.2", "v6": "2001:db8:1::2"}
+
+      def tcp(family, user, port=8000, host=None):
+          host = host or peers[family]
+          url = f"http://[{host}]:{port}/" if ":" in host else f"http://{host}:{port}/"
+          return as_user(user, f"curl -fsS --max-time 5 -o /dev/null '{url}'")
+
+      def udp(family, user, port=9000, host=None):
+          return as_user(user, f"{python} ${udpClient} {host or peers[family]} {port}")
+
+      probes = [(proto, family) for proto in (tcp, udp) for family in ("v4", "v6")]
+
       table = "inet nixlab-tunnel-only"
 
-      def rejected():
+      def counter(rule):
+          """The packet count of the rule in the table whose text has `rule`."""
           out = machine.succeed(f"nft list table {table}")
-          match = re.search(r"counter packets (\d+)", out)
+          lines = [line for line in out.splitlines() if rule in line]
+          assert len(lines) == 1, (rule, out)
+          match = re.search(r"counter packets (\d+)", lines[0])
           assert match, out
           return int(match.group(1))
 
-      # Another user, and root, reach it.
-      machine.succeed(as_user("noah", reach))
-      machine.succeed(reach)
-      machine.succeed(as_user("sonarr", reach))
-      # qBittorrent does not, and the counter shows that the rule did it. The
-      # counter may move by itself, because qBittorrent is running, so compare
-      # before and after.
-      before = rejected()
-      machine.fail(as_user("qbittorrent", reach))
-      assert rejected() > before, (before, machine.succeed("nft list table inet nixlab-tunnel-only"))
-      # Loopback works for it.
-      machine.succeed(as_user("qbittorrent", "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:8080/"))
+      # Another user, and root, reach it over every protocol and family.
+      for proto, family in probes:
+          for user in ["noah", "sonarr", "root"]:
+              machine.succeed(proto(family, user))
 
-      # Without the table it works, so the table is what blocked it.
+      # qBittorrent does not, and the counter of the uid rule shows that the
+      # rule did it. The counter may move by itself, because qBittorrent is
+      # running, so compare before and after.
+      for proto, family in probes:
+          before = counter("skuid")
+          machine.fail(proto(family, "qbittorrent"))
+          assert counter("skuid") > before, (proto.__name__, family, machine.succeed(f"nft list table {table}"))
+
+      # Loopback works for it, over every protocol and family.
+      machine.succeed(tcp("v4", "qbittorrent", port=8080, host="127.0.0.1"))
+      machine.succeed(tcp("v6", "qbittorrent", port=8080, host="::1"))
+      machine.succeed(udp("v4", "qbittorrent", port=9001, host="127.0.0.1"))
+      machine.succeed(udp("v6", "qbittorrent", port=9001, host="::1"))
+
+      # The second rule. Packets that have no owning socket have no uid, so the
+      # uid rule cannot see them, but they still carry a tailnet source address.
+      # Any user's packet with such a source over the ordinary interface is
+      # rejected, and one over tailscale0 is not. The test sends them as noah,
+      # who the uid rule does not match, so only the address rule can stop them.
+      #
+      # The addresses are the tailnet's own ranges, as the module's rule names
+      # them: the first of 100.64.0.0/10 and an address of fd7a:115c:a1e0::/48.
+      tailnet4 = "100.64.0.0"
+      tailnet6 = "fd7a:115c:a1e0::9"
+      machine.succeed(f"ip addr add {tailnet4}/32 dev lo")
+      machine.succeed(f"ip -6 addr add {tailnet6}/128 dev lo nodad")
+      machine.succeed(f"ip netns exec lan ip route add {tailnet4}/32 via 192.0.2.1")
+      machine.succeed(f"ip netns exec lan ip -6 route add {tailnet6}/128 via 2001:db8:1::1")
+
+      def from_tailnet(proto, family, user="noah"):
+          """The probe, with the source address bound to a tailnet address."""
+          source = tailnet4 if family == "v4" else tailnet6
+          if proto is tcp:
+              return tcp(family, user).replace("curl -fsS", f"curl -fsS --interface {source}")
+          return udp(family, user) + f" {source}"
+
+      for proto, family in probes:
+          rule = "ip saddr" if family == "v4" else "ip6 saddr"
+          before = counter(rule)
+          machine.fail(from_tailnet(proto, family))
+          assert counter(rule) > before, (proto.__name__, family, machine.succeed(f"nft list table {table}"))
+
+      # Without the table, all of it works, so the table is what blocked it.
       machine.succeed(f"nft delete table {table}")
-      machine.succeed(as_user("qbittorrent", reach))
-      # With the table back, it is blocked again.
+      for proto, family in probes:
+          machine.succeed(proto(family, "qbittorrent"))
+      for proto, family in probes:
+          machine.succeed(from_tailnet(proto, family))
+
+      # With the table back, it is blocked again. qBittorrent requires
+      # nftables.service, so the restart brings it back too.
       machine.succeed("systemctl restart nftables.service")
-      machine.fail(as_user("qbittorrent", reach))
-      machine.succeed(as_user("noah", reach))
+      for proto, family in probes:
+          machine.fail(proto(family, "qbittorrent"))
+          machine.succeed(proto(family, "noah"))
+      for proto, family in probes:
+          machine.fail(from_tailnet(proto, family))
+      machine.wait_for_unit("qbittorrent.service")
 
       # A device named tailscale0 is the one way out. tailscaled owns the real
-      # one, so stop it and make a stand-in.
+      # one, so stop it and make a stand-in. Packets that leave over it pass,
+      # also with a tailnet source address, as Tailscale's own do.
       machine.succeed("systemctl stop tailscaled.service")
       machine.succeed("ip link add tailscale0 type veth peer name veth-ts")
       machine.succeed("ip link set veth-ts netns lan")
-      machine.succeed("ip addr add 198.51.100.1/24 dev tailscale0 && ip link set tailscale0 up")
-      machine.succeed("ip netns exec lan sh -c 'ip addr add 198.51.100.2/24 dev veth-ts && ip link set veth-ts up'")
-      machine.wait_until_succeeds(as_user("qbittorrent", "curl -fsS --max-time 3 -o /dev/null http://198.51.100.2:8000/"), timeout=30)
+      machine.succeed("ip addr add 198.51.100.1/24 dev tailscale0 && ip -6 addr add 2001:db8:2::1/64 dev tailscale0 nodad && ip link set tailscale0 up")
+      machine.succeed("ip netns exec lan sh -c 'ip addr add 198.51.100.2/24 dev veth-ts && ip -6 addr add 2001:db8:2::2/64 dev veth-ts nodad && ip link set veth-ts up'")
+      machine.succeed(f"ip netns exec lan ip route replace {tailnet4}/32 via 198.51.100.1")
+      machine.succeed(f"ip netns exec lan ip -6 route replace {tailnet6}/128 via 2001:db8:2::1")
+      ts_peers = {"v4": "198.51.100.2", "v6": "2001:db8:2::2"}
+      machine.wait_until_succeeds(tcp("v4", "qbittorrent", host=ts_peers["v4"]), timeout=30)
+      for user in ["qbittorrent", "noah"]:
+          for proto, family in probes:
+              host = ts_peers[family]
+              plain = proto(family, user, host=host)
+              machine.succeed(plain)
+              source = tailnet4 if family == "v4" else tailnet6
+              machine.succeed(plain.replace("curl -fsS", f"curl -fsS --interface {source}") if proto is tcp else plain + f" {source}")
       machine.succeed("ip link del tailscale0")
       machine.succeed("systemctl start tailscaled.service")
-      machine.succeed("systemctl stop lan-http.service")
+      machine.succeed("systemctl stop lan-http.service lan-udp.service host-udp.service")
+      machine.succeed(f"ip addr del {tailnet4}/32 dev lo && ip -6 addr del {tailnet6}/128 dev lo")
+
+      # Jellyfin still answers a LAN client.
+      machine.wait_until_succeeds("ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:8096/health", timeout=120)
+
+      # ---- qBittorrent does not run without the kill switch
+
+      machine.wait_until_succeeds("curl -fsS --max-time 5 -o /dev/null http://localhost:8080/", timeout=120)
+      # Stopping nftables.service stops qBittorrent too.
+      machine.succeed("systemctl stop nftables.service")
+      assert machine.succeed("systemctl is-active qbittorrent.service || true").strip() == "inactive"
+      # With nftables.service failing, qBittorrent does not start.
+      machine.succeed("mkdir -p /run/systemd/system/nftables.service.d")
+      machine.succeed("printf '[Service]\\nExecStart=\\nExecStart=/run/current-system/sw/bin/false\\n' > /run/systemd/system/nftables.service.d/broken.conf")
+      machine.succeed("systemctl daemon-reload")
+      machine.fail("systemctl start nftables.service")
+      rc, out = machine.execute("systemctl start qbittorrent.service 2>&1")
+      assert rc != 0 and "dependency" in out, (rc, out)
+      assert machine.succeed("systemctl is-active qbittorrent.service || true").strip() != "active"
+      machine.fail("pgrep -u qbittorrent qbittorrent-nox")
+      machine.fail("curl -sS --max-time 3 -o /dev/null http://localhost:8080/")
+      # With nftables.service working again, it starts.
+      machine.succeed("rm -r /run/systemd/system/nftables.service.d")
+      machine.succeed("systemctl daemon-reload")
+      machine.succeed("systemctl reset-failed")
+      machine.succeed("systemctl start qbittorrent.service")
+      assert machine.succeed("systemctl is-active nftables.service").strip() == "active"
+      machine.wait_until_succeeds("curl -fsS --max-time 5 -o /dev/null http://localhost:8080/", timeout=120)
 
       # ---- picking the exit node, with a fake tailscale and a fake am.i.mullvad.net
 
       machine.succeed("mkdir -p /tmp/fake-ts")
-      machine.succeed("systemd-run --unit=fake-mullvad ${pkgs.python3}/bin/python3 ${mullvadServer}")
+
+      def start_fake_mullvad():
+          machine.succeed("systemd-run --unit=fake-mullvad ${pkgs.python3}/bin/python3 ${mullvadServer}")
+          machine.wait_until_succeeds("curl -sS --max-time 5 -o /dev/null https://am.i.mullvad.net/json", timeout=30)
+
+      machine.succeed("echo '{}' > /tmp/mullvad.json")
+      start_fake_mullvad()
 
       exe = machine.succeed("systemctl cat mullvad-exit-node.service | sed -n 's/^ExecStart=//p'").split()[0]
       assert machine.succeed("systemctl is-active mullvad-exit-node.timer").strip() == "active"
@@ -286,7 +480,11 @@ let
           }
 
       def mullvad_says(is_mullvad):
-          machine.succeed(f"echo '{json.dumps({'mullvad_exit_ip': is_mullvad})}' > /tmp/mullvad.json")
+          machine.succeed(f"echo '{json.dumps({'mullvad_exit_ip': is_mullvad})}' > /tmp/mullvad.json; rm -f /tmp/mullvad.status /tmp/other.status")
+
+      def mullvad_gives(body, status=200, other=200):
+          """am.i.mullvad.net answers with this body and status, the second check with `other`."""
+          machine.succeed(f"printf '%s' {shlex.quote(body)} > /tmp/mullvad.json; echo {status} > /tmp/mullvad.status; echo {other} > /tmp/other.status")
 
       def run(countries, peers, state="Running"):
           status = {"BackendState": state, "Peer": {f"nodekey:{i}": peer for i, peer in enumerate(peers)}}
@@ -332,6 +530,43 @@ let
       assert rc != 0 and log == "", (rc, out, log)
       mullvad_says(True)
 
+      # Mullvad's checker gives no usable answer. That says nothing about the tunnel,
+      # so the script asks a second, unrelated server. The three cases are kept apart.
+      current = lambda: [vultr(), mullvad("nl-ams-wg-201", "198.51.100.21", "NL", current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")]
+      unusable = {
+          "a server error": ("", 503),
+          "a page that is not JSON": ("<html>captcha</html>", 200),
+          "JSON without the field": ('{"country": "Netherlands"}', 200),
+          "JSON with a field that is not a boolean": ('{"mullvad_exit_ip": "yes"}', 200),
+      }
+      for name, (body, status) in unusable.items():
+          # The second server answers: the tunnel works and only the checker is down. Nothing changes.
+          mullvad_gives(body, status, other=200)
+          rc, out, log = run("NL", current())
+          assert rc == 0 and log == "" and "only the checker is down" in out, (name, rc, out, log)
+          # Neither answers: the tunnel is probably dead, so it rotates.
+          mullvad_gives(body, status, other=503)
+          rc, out, log = run("NL", current())
+          assert rc == 0 and log == set_for("198.51.100.22") and "probably dead" in out, (name, rc, out, log)
+      # Nothing answers at all, not even a refused connection.
+      machine.succeed("systemctl stop fake-mullvad.service")
+      rc, out, log = run("NL", current())
+      assert rc == 0 and log == set_for("198.51.100.22") and "probably dead" in out, (rc, out, log)
+      # No answer is not a reason to rotate when there is nowhere to rotate to. It fails and sets nothing.
+      rc, out, log = run("NL", [vultr(), mullvad("nl-ams-wg-201", "198.51.100.21", "NL", current=True)])
+      assert rc != 0 and log == "", (rc, out, log)
+      start_fake_mullvad()
+      # The node checks come first. An offline current node rotates, whatever the checkers say.
+      mullvad_gives("", 503, other=200)
+      rc, out, log = run("NL", [mullvad("nl-ams-wg-201", "198.51.100.21", "NL", online=False, current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
+      assert rc == 0 and log == set_for("198.51.100.22"), (rc, out, log)
+      # An answer of false is not "no answer". It rotates, although the second server answers.
+      mullvad_says(False)
+      machine.succeed("echo 200 > /tmp/other.status")
+      rc, out, log = run("NL", current())
+      assert rc == 0 and log == set_for("198.51.100.22") and "does not leave through a Mullvad server" in out, (rc, out, log)
+      mullvad_says(True)
+
       # A current node that is offline, or in a country that is not allowed, rotates, although Mullvad says it is fine.
       rc, out, log = run("NL", [mullvad("nl-ams-wg-201", "198.51.100.21", "NL", online=False, current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
       assert rc == 0 and log == set_for("198.51.100.22"), (rc, out, log)
@@ -364,10 +599,10 @@ let
           log = machine.succeed("journalctl -u qbittorrent.service --no-pager -o cat")
           return re.findall(r"for this session: (\S+)", log)[-1]
 
-      def login(password):
+      def login(password, username="admin"):
           """The HTTP status of a login: 204 for a good password, 401 for a bad one."""
           return machine.succeed(
-              "curl -s -o /dev/null -w '%{http_code}' -c /tmp/qb.jar --max-time 10 --data-urlencode username=admin "
+              f"curl -s -o /dev/null -w '%{{http_code}}' -c /tmp/qb.jar --max-time 10 --data-urlencode username={username} "
               f"--data-urlencode password={shlex.quote(password)} http://localhost:8080/api/v2/auth/login"
           ).strip()
 
@@ -429,6 +664,47 @@ let
           assert prefs["max_active_downloads"] == 8, prefs["max_active_downloads"]
           assert prefs["web_ui_username"] == "admin"
           assert machine.succeed("grep -c '^Password_PBKDF2=' /var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf").strip() == "1"
+
+      # A config from an older qBittorrent, which the old container kept, has the
+      # login as WebUI\Username and WebUI\Password_PBKDF2 under [Preferences]. After the unit
+      # starts, the old password logs in, and no temporary one is made. The hash
+      # is computed here the way qBittorrent does: PBKDF2-HMAC-SHA512, 100000
+      # rounds, a 16 byte salt.
+      import base64
+      import hashlib
+
+      old_password = "old-container-password"
+      salt = bytes(range(16))
+      digest = hashlib.pbkdf2_hmac("sha512", old_password.encode(), salt, 100000, 64)
+      pbkdf2 = base64.b64encode(salt).decode() + ":" + base64.b64encode(digest).decode()
+      old_conf = "\n".join([
+          "[BitTorrent]",
+          "Session\\DefaultSavePath=/downloads",
+          "",
+          "[Preferences]",
+          "General\\Locale=en",
+          "WebUI\\Username=olduser",
+          f'WebUI\\Password_PBKDF2="@ByteArray({pbkdf2})"',
+          "WebUI\\Port=8081",
+          "",
+      ])
+      conf_dir = "/var/lib/qBittorrent/qBittorrent/config"
+      machine.succeed("systemctl stop qbittorrent.service")
+      started = int(machine.succeed("date +%s"))
+      machine.succeed(f"rm -f {conf_dir}/webui-credentials")
+      machine.succeed(f"printf '%s' {shlex.quote(old_conf)} > {conf_dir}/qBittorrent.conf && chown qbittorrent:media {conf_dir}/qBittorrent.conf")
+      machine.succeed("systemctl start qbittorrent.service")
+      machine.wait_until_succeeds("curl -fsS --max-time 5 -o /dev/null http://localhost:8080/", timeout=120)
+      assert login("wrong-password", "olduser") == "401"
+      assert login(old_password) == "401"
+      assert login(old_password, "olduser") == "204"
+      assert preferences()["web_ui_username"] == "olduser"
+      # The module's settings replaced the old ones, and only the login stayed.
+      assert preferences()["web_ui_port"] == 8080
+      assert preferences()["max_active_downloads"] == 8
+      assert preferences()["save_path"] == "/data/downloads"
+      log = machine.succeed(f"journalctl -u qbittorrent.service --since @{started} --no-pager -o cat")
+      assert "qBittorrent" in log and "for this session" not in log, log
 
       # ---- a backup snapshot of /var/lib on the HDD
 
