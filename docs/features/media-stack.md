@@ -33,6 +33,7 @@ The media server and the apps that feed it. The `media-stack` feature lives in `
 | `services.qbittorrent.serverConfig.BitTorrent.Session.TempPath` | `/data/downloads/incomplete`. |
 | `services.qbittorrent.serverConfig.BitTorrent.Session.TempPathEnabled` | `true`. |
 | `services.qbittorrent.serverConfig.BitTorrent.Session.DisableAutoTMMByDefault` | `false`. |
+| `services.qbittorrent.serverConfig.BitTorrent.Session.Preallocation` | `true`. qBittorrent reserves the full size of each file before it downloads. A torrent that is written sparsely fragments on a btrfs hard drive, and the fragments make every later read and the scrub slower. |
 | `services.qbittorrent.serverConfig.BitTorrent.Session.QueueingSystemEnabled` | On. `Session.MaxActiveDownloads` is 8, `Session.MaxActiveUploads` is 8, and `Session.MaxActiveTorrents` is 15. `Session.IgnoreSlowTorrentsForQueueing` is on, so a slow torrent does not hold a slot. |
 | `services.qbittorrent.serverConfig.BitTorrent.Session.GlobalMaxRatio` | 2. `Session.GlobalMaxSeedingMinutes` is 240, and `Session.ShareLimitAction` is `Stop`. A torrent stops at ratio 2 or after 4 hours, whichever comes first. |
 | `services.qbittorrent.serverConfig.BitTorrent.ExcludedFileNamesEnabled` | On, with `Session.ExcludedFileNames` set to `*.exe, *.scr, *.bat, *.cmd, *.lnk, *.zipx, *.msi, *.vbs, *.js`. qBittorrent skips these files. |

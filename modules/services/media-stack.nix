@@ -120,6 +120,9 @@ in
               TempPathEnabled = true;
               TempPath = "/data/downloads/incomplete";
               DisableAutoTMMByDefault = false;
+              # A torrent that is written sparsely fragments on a btrfs hard
+              # drive. Preallocation reserves the whole file first.
+              Preallocation = true;
               QueueingSystemEnabled = true;
               MaxActiveDownloads = 8;
               MaxActiveUploads = 8;

@@ -629,6 +629,7 @@ let
           "temp_path_enabled": True,
           "temp_path": "/data/downloads/incomplete",
           "auto_tmm_enabled": True,
+          "preallocate_all": True,
           "queueing_enabled": True,
           "max_active_downloads": 8,
           "max_active_uploads": 8,
