@@ -1,13 +1,13 @@
 # Media stack
 
-The media server and the apps that feed it. The `media-stack` feature lives in `modules/services/media-stack.nix`. It runs Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, FlareSolverr, and qBittorrent as native NixOS services, with no containers. The [mullvad-exit-node feature](mullvad-exit-node.md) carries qBittorrent's traffic, and the feature imports it.
+The media server and the apps that feed it. The `media-stack` feature lives in `modules/services/media-stack.nix`. It runs Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, FlareSolverr, and qBittorrent as native NixOS services, with no containers. The [mullvad-exit-node feature](mullvad-exit-node.md) sets the exit node and the qBittorrent kill switch, and this feature imports it.
 
 ## Why the nas host uses it
 
 - **One feature holds the shared parts.** All the apps share the group `media`, the directories on `/data`, and the umask. If each app set them, one change would miss an app, and a hardlink would fail.
 - **Hardlinks keep a seeding torrent and the library on one copy.** Sonarr and Radarr hardlink a finished download into `/data/media`. That needs one filesystem and one subvolume for both, and a mode that the group can write. See [the nas host page](../hosts/nas.md).
 - **The old paths stay.** The apps moved from containers that used `/data/downloads`, `/data/media/movies`, and `/data/media/shows`. The module keeps those paths, so the Sonarr and Radarr databases work unchanged.
-- **Only torrent traffic goes through Mullvad.** qBittorrent is the one tunnel-only user. Jellyfin, the indexers, and the web apps use the normal connection.
+- **The whole host uses the Mullvad exit node, and only qBittorrent has a kill switch.** Once the exit node is set, every app's internet traffic leaves through it, except LAN traffic. qBittorrent is the one tunnel-only user: if the exit node is gone, its packets are rejected. The other apps are not covered. They fall back to the home address.
 
 ## What the module sets
 
@@ -59,12 +59,12 @@ The media server and the apps that feed it. The `media-stack` feature lives in `
 
 - **The old containers' state.** The paths `/data/downloads`, `/data/media/movies`, and `/data/media/shows` and the app databases must stay as they are. [The nas host page](../hosts/nas.md) has the migration steps.
 - **The `nas` host.** It imports this feature and the [mullvad-exit-node feature](mullvad-exit-node.md), and it provides the `/data` mount and the `media` directories' disk.
-- **The VM test.** `vm-test-nas` boots the host and checks the units, the ports, the hardlink, the kill switch, the qBittorrent settings and password, the unit's reaction to a missing `/data`, and Jellyfin's `encoding.xml`. The VM has no iGPU, no internet, and no tailnet, so it cannot check transcoding, torrents, or the exit node.
+- **The VM tests.** `vm-test-nas` boots the host and checks the units, the ports, the firewall, the hardlink, the kill switch, the qBittorrent settings, password, and old-format login, the unit's reaction to a missing `/data` or a failing nftables, and Jellyfin's `encoding.xml`. `vm-test-nas-reinstall` checks that a reinstall keeps the HDD. The VM has no iGPU, no internet, and no tailnet, so it cannot check transcoding, torrents, or the exit node.
 
 ## Common tasks
 
 - To set the qBittorrent password, follow [the nas host page](../hosts/nas.md#set-the-qbittorrent-password).
 - To see an app's log, run `journalctl -u sonarr` and use the unit name in place of `sonarr`.
 - To point Sonarr and Radarr at qBittorrent, use host `localhost`, port 8080, and the WebUI user and password.
-- To check that torrents leave through Mullvad, run `sudo -u qbittorrent curl -s https://am.i.mullvad.net/json`.
+- To check that qBittorrent leaves through Mullvad, run `sudo -u qbittorrent curl -s https://am.i.mullvad.net/json`. Any other user gets the same answer while the exit node is up.
 - To change a setting that this module owns, change the module. qBittorrent and the Jellyfin encoding settings are written again on every start, so a change in the WebUI or the dashboard does not stay.

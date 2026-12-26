@@ -1,12 +1,12 @@
 # Mullvad exit node
 
-A host with this feature sends chosen users' traffic out through a Mullvad exit node on Tailscale, and it blocks those users from sending anything out any other way. The `mullvad-exit-node` feature lives in `modules/networking/mullvad-exit-node.nix`. The [media-stack feature](media-stack.md) imports it, and the `nas` host uses it for qBittorrent.
+A host with this feature sends its internet traffic out through a Mullvad exit node on Tailscale, and it blocks chosen users from sending anything out any other way. The exit node covers the whole host. The block covers only the chosen users. If the exit node is gone, the host's other traffic falls back to the home address. The `mullvad-exit-node` feature lives in `modules/networking/mullvad-exit-node.nix`. The [media-stack feature](media-stack.md) imports it, and the `nas` host uses it for qBittorrent.
 
 ## Why the host uses it
 
-- **Torrent traffic must not show my home address.** Tailscale's Mullvad add-on gives the tailnet Mullvad exit nodes. An exit node set on the host moves the host's whole default route into the tunnel.
+- **Torrent traffic must not show my home address.** Tailscale's Mullvad add-on gives the tailnet Mullvad exit nodes. An exit node set on the host moves the host's whole default route into the tunnel, so all of the host's internet traffic uses it, not only the tunnel-only users'. LAN traffic stays outside it.
 - **The exit node must be a Mullvad node.** `tailscale set --exit-node=auto:any` is wrong on this tailnet. The VPS also advertises an exit node, and Tailscale prefers a candidate that has a DERP home over every Mullvad node, because Mullvad nodes have none. `tailscale exit-node suggest` here returns the VPS. A script picks a Mullvad node by itself and never picks another kind.
-- **A dead tunnel must not turn into a leak.** The kill switch rejects the tunnel-only users' packets that would leave over any interface except loopback and `tailscale0`. With no exit node, or a broken one, those users get errors and nothing leaves the LAN.
+- **A dead tunnel must not turn into a leak, for the tunnel-only users.** The kill switch rejects their packets that would leave over any interface except loopback and `tailscale0`. With no exit node, or a broken one, those users get errors and nothing leaves the LAN. Other users have no such block, and they use the home address then.
 
 ## What the module sets
 
@@ -50,18 +50,18 @@ Two details come from Tailscale. `--exit-node` must get the peer's IP, because t
 - **No `services.tailscale.extraSetFlags`.** Its one-shot unit fails before the first login, and a failed unit can make deploy-rs roll back. The timer replaces it.
 - **No port forwarding and no open torrent port.** Mullvad has none, so the host gets no incoming peers. That is a known limit.
 - **No guard for an exit node set by hand.** If someone sets the VPS as the exit node, tunnel-only traffic leaves through the VPS until the next timer run, at most 5 minutes later. The kill switch checks the interface, not the exit node.
-- **No DNS setting.** A tunnel-only user's name lookups must reach the resolver over loopback or `tailscale0`, or the rule rejects them. MagicDNS gives that, with the resolver at 100.100.100.100. Without MagicDNS, lookups from those users fail.
+- **No DNS setting.** A tunnel-only user's name lookups must reach the resolver over loopback or `tailscale0`, or the rule rejects them. MagicDNS gives that, with the resolver at 100.100.100.100. Without MagicDNS, lookups from those users fail. What MagicDNS then asks upstream is a tailnet setting. After the first run, check that `tailscale dns status` shows no LAN resolver, or tracker names can reach the router or the ISP. [The nas page](../hosts/nas.md#first-run) says how.
 
 ## What depends on the exit node
 
 - **[media-stack](media-stack.md).** It adds qBittorrent to `nixlab.mullvadExitNode.tunnelOnlyUsers`.
 - **LAN access.** Because of `--exit-node-allow-lan-access=true`, hosts on the LAN still reach this host. Tailnet peers reach it over the tailnet as before.
-- **The VM test.** `vm-test-nas` runs the real script with a fake `tailscale` and a local TLS stand-in for am.i.mullvad.net. It checks the cases above, and it proves that the rule blocks a tunnel-only user. The test VM has no tailnet and no internet, so nothing there proves that a real Mullvad node is reached.
+- **The VM test.** `vm-test-nas` runs the real script with a fake `tailscale` and local TLS stand-ins for am.i.mullvad.net and the second check. It checks the cases above, and it proves that the rules block a tunnel-only user, over IPv4, IPv6, TCP, and UDP. The test VM has no tailnet and no internet, so nothing there proves that a real Mullvad node is reached.
 
 ## Common tasks
 
 - To check the exit node, run `tailscale status` and look for `exit node` on a peer.
-- To check the traffic, run `sudo -u qbittorrent curl -s https://am.i.mullvad.net/json`. It must say `"mullvad_exit_ip": true`.
+- To check the traffic, run `sudo -u qbittorrent curl -s https://am.i.mullvad.net/json`. It must say `"mullvad_exit_ip": true`. Any other user gets the same answer while the exit node is up.
 - To run the selection now, run `sudo systemctl start mullvad-exit-node` and read `journalctl -u mullvad-exit-node`.
 - To change the countries, set `nixlab.mullvadExitNode.countries` in the host module.
 - To protect another user, add it to `nixlab.mullvadExitNode.tunnelOnlyUsers`, and give it a static uid.
