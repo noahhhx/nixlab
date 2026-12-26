@@ -1,0 +1,485 @@
+# Installs the real nas host with disko into virtual disks, boots it, and
+# checks its behaviour. This is disko's own install test, extended with
+# assertions. It is not part of vm-test-server, because the nas host is not
+# the server bundle.
+{ config, ... }:
+let
+  nas = config.flake.nixosConfigurations.nas.extendModules {
+    modules = [
+      (
+        { pkgs, ... }:
+        {
+          disko.tests = {
+            # Test-only settings for the booted host. The test VM has no
+            # internet, so a local TLS server stands in for am.i.mullvad.net.
+            extraConfig = {
+              security.pki.certificateFiles = [ "${fakeMullvadCert}/cert.pem" ];
+              networking.hosts."127.0.0.1" = [ "am.i.mullvad.net" ];
+
+              # disko's test VM has 1 GB of memory, and the apps need more.
+              zramSwap = {
+                enable = true;
+                memoryPercent = 200;
+              };
+            };
+            extraChecks = testScript pkgs;
+          };
+        }
+      )
+    ];
+  };
+
+  fakeMullvadCert =
+    let
+      inherit (config.flake.nixosConfigurations.nas) pkgs;
+    in
+    pkgs.runCommand "fake-mullvad-cert" { nativeBuildInputs = [ pkgs.openssl ]; } ''
+      mkdir $out
+      openssl req -x509 -newkey rsa:2048 -nodes -days 36500 \
+        -keyout $out/key.pem -out $out/cert.pem \
+        -subj /CN=am.i.mullvad.net -addext subjectAltName=DNS:am.i.mullvad.net
+    '';
+
+  testScript =
+    pkgs:
+    let
+      # Answers https://am.i.mullvad.net/json from /tmp/mullvad.json.
+      mullvadServer = pkgs.writeText "fake-mullvad.py" ''
+        import http.server
+        import ssl
+
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = open("/tmp/mullvad.json", "rb").read()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain("${fakeMullvadCert}/cert.pem", "${fakeMullvadCert}/key.pem")
+        server = http.server.HTTPServer(("127.0.0.1", 443), Handler)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.serve_forever()
+      '';
+
+      # `tailscale status` prints /tmp/fake-ts/status.json, and `tailscale set`
+      # appends its arguments to /tmp/fake-ts/set.log.
+      fakeTailscale = pkgs.writeShellScriptBin "tailscale" ''
+        case "$1" in
+          status) cat /tmp/fake-ts/status.json ;;
+          set) shift; echo "$@" >> /tmp/fake-ts/set.log ;;
+          *) echo "fake tailscale: unexpected arguments: $*" >&2; exit 1 ;;
+        esac
+      '';
+    in
+    ''
+      import json
+      import re
+
+      machine.wait_for_unit("multi-user.target")
+
+      apps = ["jellyfin", "sonarr", "radarr", "prowlarr", "seerr", "flaresolverr", "qbittorrent"]
+      data_apps = ["jellyfin", "sonarr", "radarr", "qbittorrent"]
+
+
+      def device_of(mountpoint):
+          return re.sub(r"\[.*\]", "", machine.succeed(f"findmnt -no SOURCE {mountpoint}").strip())
+
+
+      def options_of(mountpoint):
+          return machine.succeed(f"findmnt -no OPTIONS {mountpoint}").strip().split(",")
+
+
+      # ---- the declared disk layout, installed by disko and booted
+
+      for mountpoint in ["/", "/nix", "/var/lib", "/.snapshots", "/data", "/backup"]:
+          fstype = machine.succeed(f"findmnt -no FSTYPE {mountpoint}").strip()
+          assert fstype == "btrfs", (mountpoint, fstype)
+          assert "noatime" in options_of(mountpoint), (mountpoint, options_of(mountpoint))
+      assert machine.succeed("findmnt -no FSTYPE /boot").strip() == "vfat"
+
+      for mountpoint, subvolume in [("/", "/rootfs"), ("/nix", "/nix"), ("/var/lib", "/var-lib"), ("/.snapshots", "/snapshots"), ("/data", "/data"), ("/backup", "/backup")]:
+          assert f"subvol={subvolume}" in options_of(mountpoint), (mountpoint, options_of(mountpoint))
+      for mountpoint in ["/", "/nix", "/var/lib", "/.snapshots"]:
+          # btrfs reports the level as well: compress=zstd:3.
+          assert any(o.startswith("compress=zstd") for o in options_of(mountpoint)), (mountpoint, options_of(mountpoint))
+
+      # The SSD holds the system, and the HDD holds the data and the backups.
+      assert device_of("/") == device_of("/var/lib") == device_of("/nix") == device_of("/.snapshots")
+      assert device_of("/data") == device_of("/backup")
+      assert device_of("/") != device_of("/data")
+
+      # ---- every app unit is active and answers on its port
+
+      for unit in apps:
+          machine.wait_for_unit(f"{unit}.service")
+
+      for name, url in [
+          ("jellyfin", "http://localhost:8096/health"),
+          ("sonarr", "http://localhost:8989/ping"),
+          ("radarr", "http://localhost:7878/ping"),
+          ("prowlarr", "http://localhost:9696/ping"),
+          ("seerr", "http://localhost:5055/api/v1/status"),
+          ("flaresolverr", "http://localhost:8191/"),
+          ("qbittorrent", "http://localhost:8080/"),
+      ]:
+          machine.wait_until_succeeds(f"curl -fsS --max-time 10 {url}", timeout=300)
+
+      machine.succeed("systemctl is-active media-dirs.service")
+      assert machine.succeed("stat -c '%a %U:%G' /data/media/movies /data/media/shows /data/downloads").split("\n")[:3] == ["2775 root:media"] * 3
+
+      # ---- only Jellyfin is open to the LAN
+      #
+      # A network namespace on a veth pair plays a LAN client. Its interface is
+      # not trusted by the firewall.
+
+      machine.succeed("ip netns add lan")
+      machine.succeed("ip link add veth-host type veth peer name veth-lan")
+      machine.succeed("ip link set veth-lan netns lan")
+      machine.succeed("ip addr add 192.0.2.1/24 dev veth-host && ip link set veth-host up")
+      machine.succeed("ip netns exec lan sh -c 'ip addr add 192.0.2.2/24 dev veth-lan && ip link set veth-lan up && ip link set lo up'")
+
+      machine.wait_until_succeeds("ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:8096/health", timeout=120)
+      for port in [8989, 7878, 9696, 5055, 8191, 8080]:
+          machine.fail(f"ip netns exec lan curl -sS --max-time 3 http://192.0.2.1:{port}/")
+
+      # ---- shared group, umask, and hardlinks
+
+      def unit_property(unit, prop):
+          return machine.succeed(f"systemctl show -p {prop} --value {unit}.service").strip()
+
+      for unit in ["sonarr", "radarr", "qbittorrent"]:
+          assert unit_property(unit, "Group") == "media", unit
+          assert unit_property(unit, "UMask") == "0002", unit
+          pid = unit_property(unit, "MainPID")
+          assert re.search(r"Umask:\s+0002", machine.succeed(f"cat /proc/{pid}/status")), unit
+      assert "media" in machine.succeed("id -nG jellyfin").split()
+      assert machine.succeed("id -u qbittorrent").strip() == "1400"
+      assert machine.succeed("getent group media").split(":")[2] == "1400"
+
+      # A file that qBittorrent writes, with the unit's own user, group and
+      # umask.
+      machine.succeed(
+          "systemd-run --wait --collect -p User=qbittorrent -p Group=media "
+          f"-p UMask={unit_property('qbittorrent', 'UMask')} "
+          "sh -c 'echo episode > /data/downloads/show.s01e01.mkv'"
+      )
+      assert machine.succeed("stat -c %U:%G:%a /data/downloads/show.s01e01.mkv").strip() == "qbittorrent:media:664"
+
+      # Sonarr, with its own user and group, hardlinks it into the library.
+      machine.succeed("runuser -u sonarr -- mkdir -p /data/media/shows/Show")
+      machine.succeed("runuser -u sonarr -- ln /data/downloads/show.s01e01.mkv /data/media/shows/Show/s01e01.mkv")
+      download_inode = machine.succeed("stat -c %i /data/downloads/show.s01e01.mkv").strip()
+      library_inode = machine.succeed("stat -c %i /data/media/shows/Show/s01e01.mkv").strip()
+      assert download_inode == library_inode
+      assert machine.succeed("stat -c %h /data/media/shows/Show/s01e01.mkv").strip() == "2"
+      # Radarr can write in its own folder, and Jellyfin can read the library.
+      machine.succeed("runuser -u radarr -- mkdir -p /data/media/movies/Movie")
+      machine.succeed("runuser -u jellyfin -- cat /data/media/shows/Show/s01e01.mkv")
+
+      # ---- Jellyfin's hardware settings
+
+      encoding = machine.succeed("cat /var/lib/jellyfin/config/encoding.xml")
+      for expected in [
+          "<HardwareAccelerationType>qsv</HardwareAccelerationType>",
+          "<QsvDevice>/dev/dri/renderD128</QsvDevice>",
+          "<EnableHardwareEncoding>true</EnableHardwareEncoding>",
+          "<AllowHevcEncoding>true</AllowHevcEncoding>",
+          "<AllowAv1Encoding>false</AllowAv1Encoding>",
+          "<EnableThrottling>true</EnableThrottling>",
+          "<EnableTonemapping>true</EnableTonemapping>",
+          "<EnableIntelLowPowerH264HwEncoder>false</EnableIntelLowPowerH264HwEncoder>",
+          "<EnableDecodingColorDepth10Hevc>true</EnableDecodingColorDepth10Hevc>",
+      ]:
+          assert expected in encoding, expected
+      decoding = re.findall(r"<string>(.*?)</string>", encoding.split("<HardwareDecodingCodecs>")[1].split("</HardwareDecodingCodecs>")[0])
+      assert sorted(decoding) == sorted(["av1", "h264", "hevc", "mpeg2", "vc1", "vp9"]), decoding
+      # The file is forced on every start, so a dashboard edit does not stay.
+      machine.succeed("sed -i 's|<AllowAv1Encoding>false|<AllowAv1Encoding>true|' /var/lib/jellyfin/config/encoding.xml")
+      machine.succeed("systemctl restart jellyfin.service")
+      machine.wait_until_succeeds("curl -fsS --max-time 10 http://localhost:8096/health", timeout=300)
+      assert "<AllowAv1Encoding>false</AllowAv1Encoding>" in machine.succeed("cat /var/lib/jellyfin/config/encoding.xml")
+      machine.succeed("ls /var/lib/jellyfin/config/encoding.xml.backup-*")
+
+      # ---- the kill switch
+      #
+      # The LAN client's namespace serves a page. A process that runs as
+      # qbittorrent must not reach it over the ordinary interface.
+
+      machine.succeed(
+          "systemd-run --unit=lan-http ip netns exec lan "
+          "${pkgs.python3}/bin/python3 -m http.server 8000 --bind 0.0.0.0 --directory /tmp"
+      )
+      machine.wait_until_succeeds("curl -fsS --max-time 3 http://192.0.2.2:8000/", timeout=30)
+
+      def as_user(user, cmd):
+          return f"runuser -u {user} -- {cmd}"
+
+      reach = "curl -fsS --max-time 5 -o /dev/null http://192.0.2.2:8000/"
+      table = "inet nixlab-tunnel-only"
+
+      def rejected():
+          out = machine.succeed(f"nft list table {table}")
+          match = re.search(r"counter packets (\d+)", out)
+          assert match, out
+          return int(match.group(1))
+
+      # Another user, and root, reach it.
+      machine.succeed(as_user("noah", reach))
+      machine.succeed(reach)
+      machine.succeed(as_user("sonarr", reach))
+      # qBittorrent does not, and the counter shows that the rule did it. The
+      # counter may move by itself, because qBittorrent is running, so compare
+      # before and after.
+      before = rejected()
+      machine.fail(as_user("qbittorrent", reach))
+      assert rejected() > before, (before, machine.succeed("nft list table inet nixlab-tunnel-only"))
+      # Loopback works for it.
+      machine.succeed(as_user("qbittorrent", "curl -fsS --max-time 5 -o /dev/null http://127.0.0.1:8080/"))
+
+      # Without the table it works, so the table is what blocked it.
+      machine.succeed(f"nft delete table {table}")
+      machine.succeed(as_user("qbittorrent", reach))
+      # With the table back, it is blocked again.
+      machine.succeed("systemctl restart nftables.service")
+      machine.fail(as_user("qbittorrent", reach))
+      machine.succeed(as_user("noah", reach))
+
+      # A device named tailscale0 is the one way out. tailscaled owns the real
+      # one, so stop it and make a stand-in.
+      machine.succeed("systemctl stop tailscaled.service")
+      machine.succeed("ip link add tailscale0 type veth peer name veth-ts")
+      machine.succeed("ip link set veth-ts netns lan")
+      machine.succeed("ip addr add 198.51.100.1/24 dev tailscale0 && ip link set tailscale0 up")
+      machine.succeed("ip netns exec lan sh -c 'ip addr add 198.51.100.2/24 dev veth-ts && ip link set veth-ts up'")
+      machine.wait_until_succeeds(as_user("qbittorrent", "curl -fsS --max-time 3 -o /dev/null http://198.51.100.2:8000/"), timeout=30)
+      machine.succeed("ip link del tailscale0")
+      machine.succeed("systemctl start tailscaled.service")
+      machine.succeed("systemctl stop lan-http.service")
+
+      # ---- picking the exit node, with a fake tailscale and a fake am.i.mullvad.net
+
+      machine.succeed("mkdir -p /tmp/fake-ts")
+      machine.succeed("systemd-run --unit=fake-mullvad ${pkgs.python3}/bin/python3 ${mullvadServer}")
+
+      exe = machine.succeed("systemctl cat mullvad-exit-node.service | sed -n 's/^ExecStart=//p'").split()[0]
+      assert machine.succeed("systemctl is-active mullvad-exit-node.timer").strip() == "active"
+
+      vultr_ip = "198.51.100.10"
+
+      def vultr(current=False):
+          return {"HostName": "vultr", "TailscaleIPs": [vultr_ip], "ExitNodeOption": True, "Online": True, "ExitNode": current}
+
+      def mullvad(host, ip, country, priority=0, online=True, current=False):
+          return {
+              "HostName": host,
+              "TailscaleIPs": [ip],
+              "ExitNodeOption": True,
+              "Online": online,
+              "ExitNode": current,
+              "Tags": ["tag:mullvad-exit-node"],
+              "Location": {"CountryCode": country, "Priority": priority},
+          }
+
+      def mullvad_says(is_mullvad):
+          machine.succeed(f"echo '{json.dumps({'mullvad_exit_ip': is_mullvad})}' > /tmp/mullvad.json")
+
+      def run(countries, peers, state="Running"):
+          status = {"BackendState": state, "Peer": {f"nodekey:{i}": peer for i, peer in enumerate(peers)}}
+          machine.succeed(f"echo {shlex.quote(json.dumps(status))} > /tmp/fake-ts/status.json")
+          machine.succeed("rm -f /tmp/fake-ts/set.log")
+          rc, out = machine.execute(f"PATH=${fakeTailscale}/bin:$PATH {exe} {countries} 2>&1")
+          log = machine.succeed("cat /tmp/fake-ts/set.log 2>/dev/null || true").strip()
+          return rc, out, log
+
+      def set_for(ip):
+          return f"--exit-node={ip} --exit-node-allow-lan-access=true"
+
+      mullvad_says(True)
+
+      # A host that has not joined the tailnet yet is not an error.
+      rc, out, log = run("NL", [vultr()], state="NeedsLogin")
+      assert rc == 0 and log == "", (rc, out, log)
+      # The real tailscaled has not joined either, so the real unit succeeds.
+      machine.succeed("systemctl start mullvad-exit-node.service")
+      assert "nothing to do yet" in machine.succeed("journalctl -u mullvad-exit-node.service --no-pager -o cat")
+
+      # With only the VPS, there is no Mullvad node, and the script never sets the VPS.
+      for peers in [[vultr()], [vultr(current=True)]]:
+          rc, out, log = run("NL", peers)
+          assert rc != 0 and log == "", (rc, out, log)
+          assert "admin console" in out, out
+
+      # The VPS is the current exit node and a Mullvad node is available: move to Mullvad.
+      rc, out, log = run("NL", [vultr(current=True), mullvad("nl-ams-wg-201", "198.51.100.21", "NL")])
+      assert rc == 0 and log == set_for("198.51.100.21"), (rc, out, log)
+      assert vultr_ip not in log
+
+      # A healthy Mullvad node stays.
+      rc, out, log = run("NL", [vultr(), mullvad("nl-ams-wg-201", "198.51.100.21", "NL", current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
+      assert rc == 0 and log == "", (rc, out, log)
+
+      # A dead current node, which Mullvad says is not a Mullvad exit, rotates to another one.
+      mullvad_says(False)
+      rc, out, log = run("NL", [vultr(), mullvad("nl-ams-wg-201", "198.51.100.21", "NL", current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
+      assert rc == 0 and log == set_for("198.51.100.22"), (rc, out, log)
+      # With no other node, it cannot, and it does not pick the VPS.
+      rc, out, log = run("NL", [vultr(), mullvad("nl-ams-wg-201", "198.51.100.21", "NL", current=True)])
+      assert rc != 0 and log == "", (rc, out, log)
+      mullvad_says(True)
+
+      # A current node that is offline, or in a country that is not allowed, rotates, although Mullvad says it is fine.
+      rc, out, log = run("NL", [mullvad("nl-ams-wg-201", "198.51.100.21", "NL", online=False, current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
+      assert rc == 0 and log == set_for("198.51.100.22"), (rc, out, log)
+      rc, out, log = run("NL", [mullvad("de-fra-wg-001", "198.51.100.31", "DE", current=True), mullvad("nl-ams-wg-202", "198.51.100.22", "NL")])
+      assert rc == 0 and log == set_for("198.51.100.22"), (rc, out, log)
+
+      # An offline node is never picked.
+      rc, out, log = run("NL", [mullvad("nl-ams-wg-201", "198.51.100.21", "NL", online=False)])
+      assert rc != 0 and log == "", (rc, out, log)
+
+      # The order of the countries is honoured, and a country without a node is skipped.
+      both = [mullvad("nl-ams-wg-201", "198.51.100.21", "NL"), mullvad("se-sto-wg-001", "198.51.100.41", "SE")]
+      assert run("SE NL", both)[2] == set_for("198.51.100.41")
+      assert run("NL SE", both)[2] == set_for("198.51.100.21")
+      assert run("DE NL", both)[2] == set_for("198.51.100.21")
+      assert run("se nl", both)[2] == set_for("198.51.100.41")
+
+      # Among the nodes of the best country, only the highest priority is picked.
+      ranked = [
+          mullvad("se-sto-wg-001", "198.51.100.41", "SE", priority=100),
+          mullvad("se-sto-wg-002", "198.51.100.42", "SE", priority=100),
+          mullvad("se-got-wg-003", "198.51.100.43", "SE", priority=50),
+      ]
+      picked = {run("SE", ranked)[2] for _ in range(8)}
+      assert picked <= {set_for("198.51.100.41"), set_for("198.51.100.42")}, picked
+
+      # ---- the qBittorrent WebUI settings and password
+
+      def journal_password():
+          log = machine.succeed("journalctl -u qbittorrent.service --no-pager -o cat")
+          return re.findall(r"for this session: (\S+)", log)[-1]
+
+      def login(password):
+          """The HTTP status of a login: 204 for a good password, 401 for a bad one."""
+          return machine.succeed(
+              "curl -s -o /dev/null -w '%{http_code}' -c /tmp/qb.jar --max-time 10 --data-urlencode username=admin "
+              f"--data-urlencode password={shlex.quote(password)} http://localhost:8080/api/v2/auth/login"
+          ).strip()
+
+      def preferences():
+          return json.loads(machine.succeed("curl -fsS -b /tmp/qb.jar --max-time 10 http://localhost:8080/api/v2/app/preferences"))
+
+      def restart_qbittorrent():
+          machine.succeed("systemctl restart qbittorrent.service")
+          machine.wait_until_succeeds("curl -fsS --max-time 5 -o /dev/null http://localhost:8080/", timeout=120)
+
+      # Authentication is on, also for localhost.
+      assert machine.succeed("curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/v2/app/version").strip() == "403"
+
+      temporary = journal_password()
+      assert login(temporary) == "204"
+      prefs = preferences()
+      declared = {
+          "current_network_interface": "tailscale0",
+          "current_interface_name": "tailscale0",
+          "listen_port": 6881,
+          "upnp": False,
+          "lsd": False,
+          "save_path": "/data/downloads",
+          "temp_path_enabled": True,
+          "temp_path": "/data/downloads/incomplete",
+          "auto_tmm_enabled": True,
+          "queueing_enabled": True,
+          "max_active_downloads": 8,
+          "max_active_uploads": 8,
+          "max_active_torrents": 15,
+          "dont_count_slow_torrents": True,
+          "max_ratio_enabled": True,
+          "max_ratio": 2,
+          "max_seeding_time_enabled": True,
+          "max_seeding_time": 240,
+          "excluded_file_names_enabled": True,
+          "web_ui_domain_list": "nas;localhost",
+          "bypass_local_auth": False,
+      }
+      for key, value in declared.items():
+          assert prefs[key] == value, (key, prefs[key], value)
+      assert prefs["excluded_file_names"].split("\n") == ["*.exe", "*.scr", "*.bat", "*.cmd", "*.lnk", "*.zipx", "*.msi", "*.vbs", "*.js"], prefs["excluded_file_names"]
+
+      # Set a password and change a declared setting in the WebUI.
+      new_password = "correct-horse-battery-staple"
+      machine.succeed(
+          "curl -fsS -b /tmp/qb.jar --max-time 10 http://localhost:8080/api/v2/app/setPreferences "
+          "--data-urlencode " + shlex.quote("json=" + json.dumps({"web_ui_password": new_password, "max_active_downloads": 99}))
+      )
+      assert preferences()["max_active_downloads"] == 99
+
+      for _ in range(2):
+          restart_qbittorrent()
+          # The password survives, and the temporary one is gone.
+          assert login(temporary) == "401"
+          assert login(new_password) == "204"
+          # The declared setting is applied again.
+          prefs = preferences()
+          assert prefs["max_active_downloads"] == 8, prefs["max_active_downloads"]
+          assert prefs["web_ui_username"] == "admin"
+          assert machine.succeed("grep -c '^Password_PBKDF2=' /var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf").strip() == "1"
+
+      # ---- a backup snapshot of /var/lib on the HDD
+
+      machine.succeed("echo one > /var/lib/nas-test-one")
+      machine.succeed("systemctl start btrbk-nas.service")
+      machine.succeed("echo two > /var/lib/nas-test-two")
+      machine.succeed("systemctl start btrbk-nas.service")
+
+      snapshots = sorted(machine.succeed("ls /.snapshots").split())
+      backups = sorted(machine.succeed("ls /backup").split())
+      assert len(snapshots) == 2 and all(s.startswith("var-lib.") for s in snapshots), snapshots
+      assert len(backups) == 2 and all(b.startswith("var-lib.") for b in backups), backups
+      machine.succeed(f"test -f /backup/{backups[0]}/nas-test-one")
+      machine.fail(f"test -e /backup/{backups[0]}/nas-test-two")
+      machine.succeed(f"test -f /backup/{backups[1]}/nas-test-one && test -f /backup/{backups[1]}/nas-test-two")
+      # Both are read-only, and the second was sent incrementally.
+      for path in [f"/.snapshots/{snapshots[1]}", f"/backup/{backups[1]}"]:
+          machine.succeed(f"btrfs property get -ts {path} ro | grep -q true")
+      # btrbk marks the first copy as complete and the second as incremental.
+      log = machine.succeed("journalctl -u btrbk-nas.service --no-pager -o cat")
+      assert log.count("*** /backup/var-lib.") == 1 and log.count(">>> /backup/var-lib.") == 1, log
+      assert device_of("/backup") != device_of("/.snapshots")
+
+      # ---- a missing /data stops the apps, and nothing lands on the SSD
+
+      machine.succeed("systemctl stop data.mount")
+      for unit in data_apps + ["media-dirs"]:
+          assert machine.succeed(f"systemctl is-active {unit}.service || true").strip() == "inactive", unit
+      machine.succeed("test -z \"$(ls -A /data)\"")
+
+      # A mount that fails, as it does when the drive is missing, keeps the apps
+      # from starting, and nothing is written.
+      machine.succeed("mkdir -p /run/systemd/system/data.mount.d")
+      machine.succeed("printf '[Mount]\\nOptions=noatime,subvol=/missing\\n' > /run/systemd/system/data.mount.d/broken.conf")
+      machine.succeed("systemctl daemon-reload")
+      for unit in data_apps:
+          machine.fail(f"systemctl start {unit}.service")
+      machine.fail("systemctl start media-dirs.service")
+      machine.fail("findmnt /data")
+      machine.succeed("test -z \"$(ls -A /data)\"")
+
+      # When the drive is back, the apps come back.
+      machine.succeed("rm -r /run/systemd/system/data.mount.d")
+      machine.succeed("systemctl daemon-reload")
+      # The failed attempts have used up the mount's start limit.
+      machine.succeed("systemctl reset-failed")
+      machine.succeed("systemctl start " + " ".join(f"{unit}.service" for unit in data_apps))
+      assert machine.succeed("findmnt -no FSTYPE /data").strip() == "btrfs"
+      machine.succeed("test -d /data/media/shows/Show")
+    '';
+in
+{
+  perSystem.checks.vm-test-nas = nas.config.system.build.installTest;
+}

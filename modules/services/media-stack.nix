@@ -132,7 +132,9 @@ in
             };
           };
           WebUI = {
-            ServerDomains = "${config.networking.hostName};localhost";
+            # Quoted, because an unquoted semicolon starts a comment in this
+            # file, and everything after it is lost.
+            ServerDomains = ''"${config.networking.hostName};localhost"'';
             LocalHostAuth = true;
           };
         };
