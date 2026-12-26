@@ -206,8 +206,15 @@ in
           sonarr.serviceConfig.UMask = lib.mkForce "0002";
           radarr.serviceConfig.UMask = lib.mkForce "0002";
 
+          # Without the kill switch, a torrent could leave over the LAN. Requires
+          # keeps the unit from starting when nftables.service fails, and stops
+          # it when the rules are taken away.
           qbittorrent = {
-            after = [ "tailscaled.service" ];
+            requires = [ "nftables.service" ];
+            after = [
+              "tailscaled.service"
+              "nftables.service"
+            ];
             serviceConfig = {
               UMask = "0002";
               ExecStartPre = lib.mkMerge [

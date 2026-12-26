@@ -19,12 +19,12 @@ Both disks are partitioned and formatted by disko at install time.
 | SSD | btrfs subvolume `nix` | `/nix` | the same |
 | SSD | btrfs subvolume `var-lib` | `/var/lib` | the same. It is mounted before activation, because the user and group ids that activation records live there |
 | SSD | btrfs subvolume `snapshots` | `/.snapshots` | the same. btrbk keeps its read-only snapshots here |
-| HDD | btrfs subvolume `data` | `/data` | `noatime`, `nofail`, `x-systemd.device-timeout=10s` |
+| HDD | btrfs subvolume `data` | `/data` | `noatime`, `nofail` |
 | HDD | btrfs subvolume `backup` | `/backup` | the same |
 
 - **`/data` is one subvolume.** A hardlink cannot cross a subvolume, and Sonarr and Radarr hardlink finished downloads into the library. Do not split `/data/downloads` from `/data/media`.
 - **btrfs on the HDD** checksums every block. The drive can later get a second disk with `btrfs device add` and be converted to raid1 with `btrfs balance start -dconvert=raid1 -mconvert=raid1 /data`, or the drives can sit under mergerfs.
-- **A missing HDD does not stop the boot.** The mount is `nofail` with a short device timeout. Every app that uses `/data` has `RequiresMountsFor=/data`, so it does not start. The directories on `/data` come from a one-shot that waits for the mount, so nothing is written to the SSD.
+- **A missing HDD does not stop the boot.** The mount is `nofail`, which keeps the boot from waiting for it. It has no device timeout, so a drive that is slow to spin up is still mounted when it appears, and the apps then start. Every app that uses `/data` has `RequiresMountsFor=/data`, so it does not start until the mount is up. The directories on `/data` come from a one-shot that waits for the mount, so nothing is written to the SSD.
 - **Scrubs, SMART, and backups.** `services.btrfs.autoScrub` scrubs `/` and `/data` monthly. `services.smartd` runs a short self-test every day at 02:00 and a long one on Sundays at 03:00. Read the results with `sudo smartctl -a /dev/disk/by-id/<hdd>` and `journalctl -u smartd`.
 
 ## Install

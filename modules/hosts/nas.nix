@@ -14,12 +14,13 @@ let
     "noatime"
   ];
 
-  # The drive may be missing or slow to spin up. The host must still boot, and
-  # the apps that need /data wait for the mount instead of writing to the SSD.
+  # The drive may be missing. The host must still boot, and the apps that need
+  # /data wait for the mount instead of writing to the SSD. There is no device
+  # timeout, because a drive that is slow to spin up must not leave the apps
+  # down. nofail already keeps the boot from waiting.
   hddMount = [
     "noatime"
     "nofail"
-    "x-systemd.device-timeout=10s"
   ];
 in
 {
