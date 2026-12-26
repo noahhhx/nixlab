@@ -88,6 +88,10 @@
       };
     in
     {
+      # The media-stack feature imports this module too. The key lets the
+      # module system load it once.
+      key = "nixlab-mullvad-exit-node";
+
       options.nixlab.mullvadExitNode = {
         countries = lib.mkOption {
           type = lib.types.listOf (lib.types.strMatching "[A-Z]{2}");
