@@ -23,7 +23,7 @@ Because `tailscale0` is trusted, the tailnet access controls are the only filter
 
 - **No auth key.** You join each host by hand with `sudo tailscale up`, so no Tailscale credential is in the repo. The host keeps its node key in `/var/lib/tailscale`. A reinstall wipes that directory, and the host must join again.
 - **No Tailscale SSH.** The servers run OpenSSH from the [`ssh` feature](ssh.md). deploy-rs connects to OpenSSH as `root` over the tailnet.
-- **No subnet routes and no exit node.** `services.tailscale.useRoutingFeatures` keeps its default, `"none"`.
+- **No subnet routes and no exit node.** `services.tailscale.useRoutingFeatures` keeps its default, `"none"`. A host that sends traffic through a Mullvad exit node sets it to `"client"` with the [mullvad-exit-node feature](mullvad-exit-node.md).
 - **No access controls and no key expiry.** Both live in the Tailscale admin console, not in the repo. Disable key expiry for each server, so that a server never drops off the tailnet.
 
 ## What depends on Tailscale
