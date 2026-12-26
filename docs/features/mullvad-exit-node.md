@@ -1,6 +1,6 @@
 # Mullvad exit node
 
-A host with this feature sends chosen users' traffic out through a Mullvad exit node on Tailscale, and it blocks those users from sending anything out any other way. The `mullvad-exit-node` feature lives in `modules/networking/mullvad-exit-node.nix`. The `media-stack` feature imports it, and the `nas` host uses it for qBittorrent.
+A host with this feature sends chosen users' traffic out through a Mullvad exit node on Tailscale, and it blocks those users from sending anything out any other way. The `mullvad-exit-node` feature lives in `modules/networking/mullvad-exit-node.nix`. The [media-stack feature](media-stack.md) imports it, and the `nas` host uses it for qBittorrent.
 
 ## Why the host uses it
 
@@ -51,7 +51,7 @@ Two details come from Tailscale. `--exit-node` must get the peer's IP, because t
 
 ## What depends on the exit node
 
-- **media-stack.** It adds qBittorrent to `nixlab.mullvadExitNode.tunnelOnlyUsers`.
+- **[media-stack](media-stack.md).** It adds qBittorrent to `nixlab.mullvadExitNode.tunnelOnlyUsers`.
 - **LAN access.** Because of `--exit-node-allow-lan-access=true`, hosts on the LAN still reach this host. Tailnet peers reach it over the tailnet as before.
 - **The VM test.** `vm-test-nas` runs the real script with a fake `tailscale` and a local TLS stand-in for am.i.mullvad.net. It checks the cases above, and it proves that the rule blocks a tunnel-only user. The test VM has no tailnet and no internet, so nothing there proves that a real Mullvad node is reached.
 
