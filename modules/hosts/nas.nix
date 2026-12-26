@@ -30,6 +30,7 @@ in
       nixos.media-stack
       nixos.mullvad-exit-node
       nixos.recyclarr
+      nixos.stalled-downloads
     ];
 
     disko.devices.disk = {

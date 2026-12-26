@@ -114,6 +114,78 @@ let
             sys.exit(1)
       '';
 
+      # A stand-in for Sonarr and Radarr, on port argv[1], with its files in the
+      # directory argv[2]. It answers the queue and health calls from queue.json
+      # and health.json, takes a DELETE, and writes every request to
+      # requests.log. It accepts only the API key in the file key. While the
+      # file hold exists, it does not answer.
+      fakeArr = pkgs.writeText "fake-arr.py" ''
+        import http.server
+        import json
+        import os
+        import sys
+        import time
+        import urllib.parse
+
+        port = int(sys.argv[1])
+        root = sys.argv[2]
+
+
+        def read(name, default):
+            path = os.path.join(root, name)
+            return open(path).read() if os.path.exists(path) else default
+
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, status, body):
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def handle_request(self):
+                with open(os.path.join(root, "requests.log"), "a") as log:
+                    log.write(f"{self.command} {self.path}\n")
+                while os.path.exists(os.path.join(root, "hold")):
+                    time.sleep(0.2)
+                if self.headers.get("X-Api-Key") != read("key", "").strip():
+                    return self.reply(401, {"error": "Unauthorized"})
+                url = urllib.parse.urlparse(self.path)
+                query = urllib.parse.parse_qs(url.query)
+                records = json.loads(read("queue.json", "[]"))
+                if self.command == "GET" and url.path == "/api/v3/health":
+                    return self.reply(200, json.loads(read("health.json", "[]")))
+                if self.command == "GET" and url.path == "/api/v3/queue":
+                    # Records of an unknown series or movie only come on request.
+                    unknown = any(v == ["true"] for k, v in query.items() if k.startswith("includeUnknown"))
+                    shown = [r for r in records if unknown or not r.get("unknown")]
+                    size = min(int(query["pageSize"][0]), int(read("page-cap", "1000")))
+                    page = int(query["page"][0])
+                    # Like the apps, an out-of-range page gives the last one.
+                    page = min(page, max(1, -(-len(shown) // size)))
+                    return self.reply(200, {"page": page, "pageSize": size, "totalRecords": len(shown), "records": shown[(page - 1) * size : page * size]})
+                if self.command == "DELETE" and url.path.startswith("/api/v3/queue/"):
+                    ident = int(url.path.rsplit("/", 1)[1])
+                    hit = [r for r in records if r["id"] == ident]
+                    if not hit:
+                        return self.reply(404, {"error": "NotFound"})
+                    # The app removes the whole download, whichever record named it.
+                    kept = [r for r in records if r["downloadId"] != hit[0]["downloadId"]]
+                    open(os.path.join(root, "queue.json"), "w").write(json.dumps(kept))
+                    return self.reply(200, {})
+                return self.reply(404, {"error": "NotFound"})
+
+            do_GET = do_DELETE = handle_request
+
+            def log_message(self, *args):
+                pass
+
+
+        http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+      '';
+
       # `tailscale status` prints /tmp/fake-ts/status.json, and `tailscale set`
       # appends its arguments to /tmp/fake-ts/set.log.
       fakeTailscale = pkgs.writeShellScriptBin "tailscale" ''
@@ -352,6 +424,15 @@ let
       machine.succeed(tcp("v6", "qbittorrent", port=8080, host="::1"))
       machine.succeed(udp("v4", "qbittorrent", port=9001, host="127.0.0.1"))
       machine.succeed(udp("v6", "qbittorrent", port=9001, host="::1"))
+
+      # The stalled-downloads user is covered too. Without that, a dead tunnel
+      # could look alive over the home connection.
+      assert re.search(r"skuid \{[^}]*\b1401\b", machine.succeed(f"nft list table {table}"))
+      assert machine.succeed("id -u stalled-downloads").strip() == "1401"
+      for proto, family in probes:
+          machine.fail(proto(family, "stalled-downloads"))
+      machine.succeed(tcp("v4", "stalled-downloads", port=8080, host="127.0.0.1"))
+      machine.succeed(udp("v6", "stalled-downloads", port=9001, host="::1"))
 
       # The second rule. Packets that have no owning socket have no uid, so the
       # uid rule cannot see them, but they still carry a tailnet source address.
@@ -718,8 +799,301 @@ let
           url = f"{instance['base_url']}/api/v3/qualityprofile"
           machine.succeed(f"curl -fsS --max-time 10 -o /dev/null -H 'X-Api-Key: {instance['api_key']}' {url}")
           machine.fail(f"curl -fsS --max-time 10 -o /dev/null -H 'X-Api-Key: wrong' {url}")
-      assert machine.succeed("stat -c '%a %U' /run/recyclarr-keys").strip() == "700 root"
+      assert machine.succeed("stat -c '%a %U' /run/arr-keys").strip() == "700 root"
       machine.fail("runuser -u noah -- cat /var/lib/recyclarr/config.yml")
+
+      # ---- stalled-downloads removes a torrent that makes no progress
+      #
+      # The real unit runs against stand-ins for Sonarr and Radarr, which
+      # record what they receive. The first run is against the real apps,
+      # to show that the unit gets working keys from them.
+
+      sd_exe = machine.succeed("systemctl cat stalled-downloads.service | sed -n 's/^ExecStart=//p'").split()[0]
+      sd_state = "/var/lib/stalled-downloads/state.json"
+      delete_query = "removeFromClient=true&blocklist=true&skipRedownload=false"
+      assert machine.succeed("systemctl is-active stalled-downloads.timer").strip() == "active"
+      assert "OnUnitActiveSec=30min" in machine.succeed("systemctl cat stalled-downloads.timer")
+      assert "--strikes 12" in machine.succeed("systemctl cat stalled-downloads.service")
+
+      def sd_run():
+          """Run the unit once. Returns its exit status and what it logged."""
+          # Runs that follow each other within seconds would hit the start
+          # limit of this unit and of arr-keys.
+          machine.execute("systemctl reset-failed")
+          rc, _ = machine.execute("systemctl start stalled-downloads.service")
+          invocation = machine.succeed("systemctl show -p InvocationID --value stalled-downloads.service").strip()
+          machine.succeed("journalctl --sync")
+          return rc, machine.succeed(f"journalctl _SYSTEMD_INVOCATION_ID={invocation} --no-pager -o cat")
+
+      def sd_runs(count):
+          for _ in range(count):
+              rc, log = sd_run()
+              assert rc == 0, log
+
+      def sd_state_of(app, download_id):
+          return json.loads(machine.succeed(f"cat {sd_state}"))[app][download_id]
+
+      real_keys = {
+          app: machine.succeed(f"sed -n 's:.*<ApiKey>\\([^<]*\\)</ApiKey>.*:\\1:p' /var/lib/{app}/.config/{name}/config.xml").strip()
+          for app, name in [("sonarr", "NzbDrone"), ("radarr", "Radarr")]
+      }
+      assert all(len(key) >= 16 for key in real_keys.values()), real_keys
+
+      # The unit gets the apps' own keys. A key that is not theirs fails.
+      rc, log = sd_run()
+      assert rc == 0 and "sonarr:" in log and "radarr:" in log and "cannot ask the app" not in log, (rc, log)
+      machine.succeed(f"{sd_exe} --state /tmp/sd-check.json --strikes 12 --app sonarr http://localhost:8989 /run/arr-keys/sonarr")
+      rc, out = machine.execute(f"{sd_exe} --state /tmp/sd-check.json --strikes 12 --app sonarr http://localhost:8989 /run/arr-keys/radarr 2>&1")
+      assert rc == 1 and "401" in out, (rc, out)
+
+      # From here on, the stand-ins answer on the apps' ports.
+      machine.succeed("systemctl stop sonarr.service radarr.service")
+
+      def fake_start(app, port):
+          machine.succeed(f"mkdir -p /tmp/fake-{app} && printf %s {real_keys[app]} > /tmp/fake-{app}/key")
+          machine.succeed(f"systemd-run --unit=fake-{app} ${pkgs.python3}/bin/python3 ${fakeArr} {port} /tmp/fake-{app}")
+          machine.wait_until_succeeds(f"test \"$(curl -s -o /dev/null -w '%{{http_code}}' http://localhost:{port}/api/v3/health)\" = 401", timeout=30)
+          machine.succeed(f"rm -f /tmp/fake-{app}/requests.log")
+
+      def fake_stop(app):
+          machine.succeed(f"systemctl stop fake-{app}.service")
+
+      fake_start("sonarr", 8989)
+      fake_start("radarr", 7878)
+
+      def item(download_id, ident, status="warning", state="downloading", size=1000, left=1000, message="The download is stalled with no connections", protocol="torrent", **extra):
+          return {"id": ident, "downloadId": download_id, "title": f"Title of {download_id}", "protocol": protocol, "status": status, "trackedDownloadState": state, "size": size, "sizeleft": left, "errorMessage": message, **extra}
+
+      def set_queue(app, records):
+          machine.succeed(f"printf %s {shlex.quote(json.dumps(records))} > /tmp/fake-{app}/queue.json")
+
+      def get_queue(app):
+          return json.loads(machine.succeed(f"cat /tmp/fake-{app}/queue.json"))
+
+      def edit_item(app, ident, **fields):
+          set_queue(app, [{**r, **fields} if r["id"] == ident else r for r in get_queue(app)])
+
+      def requests(app, method):
+          return [line for line in machine.succeed(f"cat /tmp/fake-{app}/requests.log 2>/dev/null || true").splitlines() if line.startswith(method + " ")]
+
+      def deletes(app):
+          return [line.removeprefix("DELETE /api/v3/queue/") for line in requests(app, "DELETE")]
+
+      def sd_reset():
+          machine.succeed(f"rm -f {sd_state}")
+          for app in ["sonarr", "radarr"]:
+              machine.succeed(f"rm -f /tmp/fake-{app}/requests.log /tmp/fake-{app}/health.json /tmp/fake-{app}/page-cap")
+              set_queue(app, [])
+
+      # -- Twelve strikes remove a torrent, and nothing else does. Every kind
+      # of item that qBittorrent can report is in the queue.
+
+      sd_reset()
+      sonarr_queue = [
+          item("AAAA", 1),
+          *[item("PACK", ident) for ident in (11, 12, 13)],
+          item("META", 21, status="queued", size=0, left=0, message="qBittorrent is downloading metadata"),
+          item("QUEUED", 31, status="queued", message=None),
+          item("PAUSED", 32, status="paused", message=None),
+          item("DONE", 33, status="completed", state="importPending", left=0, message=None),
+          item("IMPORTING", 34, status="completed", state="importing", left=0, message=None),
+          item("USENET", 35, protocol="usenet"),
+          item("SLOW", 36, status="downloading", size=100000, left=100000, message=None),
+          item("UNKNOWN", 37, unknown=True),
+      ]
+      set_queue("sonarr", sonarr_queue)
+      set_queue("radarr", [item("MOVIE", 41, status="warning")])
+
+      # The first run only sees the torrents. SLOW gains 0.4% of its size in
+      # each run, so it passes 1% in every fourth run, and its strikes start over.
+      for i in range(12):
+          edit_item("sonarr", 36, sizeleft=100000 - 400 * i)
+          sd_runs(1)
+      assert deletes("sonarr") == [] and deletes("radarr") == [], (deletes("sonarr"), deletes("radarr"))
+      assert sd_state_of("sonarr", "AAAA")["strikes"] == 11
+      assert sd_state_of("sonarr", "SLOW")["strikes"] < 3
+
+      edit_item("sonarr", 36, sizeleft=100000 - 400 * 12)
+      rc, log = sd_run()
+      assert rc == 0, log
+      sonarr_deletes = deletes("sonarr")
+      # The season pack is one download with three records. One call removes it.
+      assert len(sonarr_deletes) == 3 and len([d for d in sonarr_deletes if d.split("?")[0] in ("11", "12", "13")]) == 1, sonarr_deletes
+      assert sorted(sonarr_deletes) == sorted(f"{ident}?{delete_query}" for ident in (1, 11, 21)), sonarr_deletes
+      assert deletes("radarr") == [f"41?{delete_query}"], deletes("radarr")
+      for line in [
+          'sonarr: removed "Title of AAAA" after 12 strikes',
+          'sonarr: removed "Title of PACK" after 12 strikes',
+          'sonarr: removed "Title of META" after 12 strikes',
+          'radarr: removed "Title of MOVIE" after 12 strikes',
+      ]:
+          assert line in log, (line, log)
+
+      # What the apps got: no unknown items, and every page.
+      assert any(r.startswith("GET /api/v3/queue?") and "includeUnknownSeriesItems=false" in r for r in requests("sonarr", "GET")), requests("sonarr", "GET")
+      assert any(r.startswith("GET /api/v3/queue?") and "includeUnknownMovieItems=false" in r for r in requests("radarr", "GET")), requests("radarr", "GET")
+
+      # The rest stays, and the removed ones are gone from the state. Another
+      # run removes nothing more.
+      sd_runs(2)
+      assert len(deletes("sonarr")) == 3 and len(deletes("radarr")) == 1
+      saved = json.loads(machine.succeed(f"cat {sd_state}"))
+      assert sorted(saved["sonarr"]) == ["DONE", "IMPORTING", "PAUSED", "QUEUED", "SLOW"], saved
+      assert saved["radarr"] == {}, saved
+      for name in ["DONE", "IMPORTING", "PAUSED", "QUEUED"]:
+          assert saved["sonarr"][name]["strikes"] == 0, (name, saved)
+
+      # -- Progress starts the count over.
+
+      sd_reset()
+      set_queue("sonarr", [item("PROG", 1)])
+      sd_runs(12)
+      assert sd_state_of("sonarr", "PROG")["strikes"] == 11
+      edit_item("sonarr", 1, sizeleft=980)
+      sd_runs(1)
+      assert sd_state_of("sonarr", "PROG") == {"size": 1000, "sizeleft": 980, "strikes": 0}
+      sd_runs(11)
+      assert deletes("sonarr") == [], deletes("sonarr")
+      assert sd_state_of("sonarr", "PROG")["strikes"] == 11
+      sd_runs(1)
+      assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
+
+      # -- A damaged or missing state file means a start from zero.
+
+      sd_reset()
+      set_queue("sonarr", [item("DAMAGED", 1)])
+      sd_runs(12)
+      machine.succeed(f"echo '{{garbage' > {sd_state}")
+      rc, log = sd_run()
+      assert rc == 0 and "starting from zero" in log and deletes("sonarr") == [], (rc, log)
+      assert sd_state_of("sonarr", "DAMAGED")["strikes"] == 0
+      machine.succeed(f"rm {sd_state}")
+      sd_runs(1)
+      assert sd_state_of("sonarr", "DAMAGED")["strikes"] == 0 and deletes("sonarr") == []
+
+      # -- More records than one page hold.
+
+      sd_reset()
+      machine.succeed("echo 2 > /tmp/fake-sonarr/page-cap")
+      set_queue("sonarr", [item(f"PAGE{i}", i) for i in range(1, 8)])
+      sd_runs(1)
+      assert len(json.loads(machine.succeed(f"cat {sd_state}"))["sonarr"]) == 7
+      assert len([r for r in requests("sonarr", "GET") if "/queue?" in r]) == 4, requests("sonarr", "GET")
+
+      # -- A dead tunnel adds no strike and removes nothing. The same torrent is
+      # removed once the tunnel works, so the outage did not count.
+
+      sd_reset()
+      set_queue("sonarr", [item("TUNNEL", 1)])
+      sd_runs(12)
+      assert sd_state_of("sonarr", "TUNNEL")["strikes"] == 11
+      saved = machine.succeed(f"cat {sd_state}")
+      asked = machine.succeed("cat /tmp/fake-sonarr/requests.log")
+
+      def tunnel_stays_down(runs):
+          for _ in range(runs):
+              rc, log = sd_run()
+              assert rc == 0 and "the tunnel does not work" in log, (rc, log)
+          assert machine.succeed(f"cat {sd_state}") == saved
+          assert deletes("sonarr") == [] and machine.succeed("cat /tmp/fake-sonarr/requests.log") == asked
+
+      # Both servers answer with an error.
+      mullvad_gives("", 503, other=503)
+      tunnel_stays_down(3)
+      # Neither answers at all.
+      machine.succeed("systemctl stop fake-mullvad.service")
+      tunnel_stays_down(2)
+      # The first server is down, and the second one answers. The tunnel works.
+      start_fake_mullvad()
+      mullvad_gives("", 503, other=200)
+      sd_runs(1)
+      assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
+      mullvad_says(True)
+
+      # Without the kill switch, the unit does not run at all.
+      set_queue("sonarr", [item("NOSWITCH", 1)])
+      machine.succeed("systemctl stop nftables.service")
+      machine.succeed("mkdir -p /run/systemd/system/nftables.service.d")
+      machine.succeed("printf '[Service]\\nExecStart=\\nExecStart=/run/current-system/sw/bin/false\\n' > /run/systemd/system/nftables.service.d/broken.conf")
+      machine.succeed("systemctl daemon-reload")
+      machine.succeed("rm -f /tmp/fake-sonarr/requests.log")
+      rc, out = machine.execute("systemctl start stalled-downloads.service 2>&1")
+      assert rc != 0 and "dependency" in out, (rc, out)
+      assert machine.succeed("cat /tmp/fake-sonarr/requests.log 2>/dev/null || true") == ""
+      machine.succeed("rm -r /run/systemd/system/nftables.service.d")
+      machine.succeed("systemctl daemon-reload")
+      machine.succeed("systemctl reset-failed")
+      machine.succeed("systemctl start nftables.service qbittorrent.service")
+
+      # -- One app that does not answer does not stop the other.
+
+      sd_reset()
+      set_queue("sonarr", [item("SHOW", 1)])
+      set_queue("radarr", [item("MOVIE", 2)])
+      sd_runs(12)
+      fake_stop("sonarr")
+      rc, log = sd_run()
+      assert rc != 0 and "sonarr: no change, cannot ask the app" in log, (rc, log)
+      assert deletes("radarr") == [f"2?{delete_query}"], deletes("radarr")
+      # Sonarr's strikes are as they were, so the next run removes its torrent.
+      assert sd_state_of("sonarr", "SHOW")["strikes"] == 11
+      fake_start("sonarr", 8989)
+      sd_runs(1)
+      assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
+
+      # -- A download client that the app reports as unavailable adds no strike.
+
+      sd_reset()
+      set_queue("sonarr", [item("CLIENT", 1)])
+      sd_runs(12)
+      saved = machine.succeed(f"cat {sd_state}")
+      unavailable = {"source": "DownloadClientStatusCheck", "type": "error", "message": "All download clients are unavailable due to failures"}
+      machine.succeed(f"printf %s {shlex.quote(json.dumps([unavailable]))} > /tmp/fake-sonarr/health.json")
+      rc, log = sd_run()
+      assert rc == 0 and "the download client is unavailable" in log, (rc, log)
+      assert machine.succeed(f"cat {sd_state}") == saved and deletes("sonarr") == []
+      # The queue can say it too, with a release that waits for a client.
+      machine.succeed("echo '[]' > /tmp/fake-sonarr/health.json")
+      waiting = item("WAITING", 2, status="downloadClientUnavailable", state=None, downloadId=None)
+      set_queue("sonarr", [item("CLIENT", 1), waiting])
+      rc, log = sd_run()
+      assert rc == 0 and "the download client is unavailable" in log, (rc, log)
+      assert machine.succeed(f"cat {sd_state}") == saved and deletes("sonarr") == []
+      set_queue("sonarr", [item("CLIENT", 1)])
+      sd_runs(1)
+      assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
+
+      # -- The keys. The unit's process holds them in neither its command line
+      # nor anything that another user can read, and the unit file has none.
+
+      sd_reset()
+      set_queue("sonarr", [item("KEYS", 1)])
+      machine.succeed("touch /tmp/fake-sonarr/hold")
+      machine.succeed("systemctl reset-failed; systemctl start --no-block stalled-downloads.service")
+      machine.wait_until_succeeds("grep -q 'GET /api/v3/health' /tmp/fake-sonarr/requests.log", timeout=30)
+      pid = unit_property("stalled-downloads", "MainPID")
+      assert machine.succeed(f"stat -c %U /proc/{pid}").strip() == "stalled-downloads"
+      cmdline = machine.succeed(f"cat /proc/{pid}/cmdline")
+      credentials = "/run/credentials/stalled-downloads.service"
+      for app, key in real_keys.items():
+          assert key not in cmdline and key not in machine.succeed("systemctl cat stalled-downloads.service"), app
+          assert machine.succeed(f"cat {credentials}/{app}") == key
+          # The files give nothing to others. The unit's user reads them through an ACL.
+          mode = machine.succeed(f"stat -c %a {credentials}/{app}").strip()
+          assert mode.endswith("0"), mode
+          machine.fail(f"runuser -u noah -- cat {credentials}/{app}")
+          machine.fail(f"runuser -u noah -- cat /run/arr-keys/{app}")
+      machine.fail(f"runuser -u noah -- ls {credentials}")
+      machine.fail("runuser -u noah -- ls /run/arr-keys")
+      machine.succeed("rm /tmp/fake-sonarr/hold")
+      machine.wait_until_succeeds("test \"$(systemctl is-active stalled-downloads.service)\" = inactive", timeout=60)
+
+      # The real apps are back.
+      fake_stop("sonarr")
+      fake_stop("radarr")
+      machine.succeed("systemctl start sonarr.service radarr.service")
+      for url in ["http://localhost:8989/ping", "http://localhost:7878/ping"]:
+          machine.wait_until_succeeds(f"curl -fsS --max-time 10 {url}", timeout=300)
 
       # ---- a backup snapshot of /var/lib on the HDD
 

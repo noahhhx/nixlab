@@ -1,35 +1,12 @@
+{ config, ... }:
+let
+  inherit (config.flake.modules) nixos;
+in
 {
   flake.modules.nixos.recyclarr =
-    {
-      config,
-      lib,
-      pkgs,
-      ...
-    }:
+    { config, ... }:
     let
-      keys = "/run/recyclarr-keys";
-
-      # Sonarr and Radarr make their own API keys and keep them in config.xml.
-      # Reading them there keeps them out of the repo, and a migrated or changed
-      # key needs no second copy.
-      readKeys = pkgs.writeShellApplication {
-        name = "recyclarr-keys";
-        runtimeInputs = [ pkgs.gnused ];
-        text = ''
-          umask 077
-          read_key() {
-            local key
-            key=$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' "$2/config.xml")
-            if [ -z "$key" ]; then
-              echo "no API key in $2/config.xml" >&2
-              exit 1
-            fi
-            printf '%s' "$key" >"${keys}/$1"
-          }
-          read_key sonarr "${config.services.sonarr.dataDir}"
-          read_key radarr "${config.services.radarr.dataDir}"
-        '';
-      };
+      keys = "/run/${config.systemd.services.arr-keys.serviceConfig.RuntimeDirectory}";
 
       # A profile from the TRaSH guides, by its trash_id. Recyclarr adds the
       # custom formats that the guide gives the profile by default.
@@ -44,6 +21,8 @@
       };
     in
     {
+      imports = [ nixos.arr-keys ];
+
       services.recyclarr = {
         enable = true;
         # There is no quality_definition here. It sets size limits for every
@@ -72,24 +51,9 @@
         };
       };
 
-      systemd.services.recyclarr-keys = {
-        description = "Read the Sonarr and Radarr API keys for Recyclarr";
-        after = [
-          "sonarr.service"
-          "radarr.service"
-        ];
-        serviceConfig = {
-          Type = "oneshot";
-          RuntimeDirectory = "recyclarr-keys";
-          RuntimeDirectoryMode = "0700";
-          RuntimeDirectoryPreserve = true;
-          ExecStart = lib.getExe readKeys;
-        };
-      };
-
       systemd.services.recyclarr = {
-        requires = [ "recyclarr-keys.service" ];
-        after = [ "recyclarr-keys.service" ];
+        requires = [ "arr-keys.service" ];
+        after = [ "arr-keys.service" ];
         # The nixpkgs module writes the config, with the API keys in it, so that
         # every user can read it.
         serviceConfig = {

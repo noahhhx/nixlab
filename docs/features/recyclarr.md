@@ -17,10 +17,8 @@ Recyclarr copies quality profiles and custom formats from the [TRaSH guides](htt
 | `services.recyclarr.configuration.sonarr.shows.quality_profiles` | The profile `WEB-1080p`. |
 | `services.recyclarr.configuration.sonarr.shows.custom_format_groups.add` | The same two groups, for Sonarr. |
 | `services.recyclarr.configuration.radarr.movies.base_url` | The app's port on localhost. `sonarr.shows.base_url` is the same for Sonarr. |
-| `services.recyclarr.configuration.radarr.movies.api_key._secret` | A file under `/run/recyclarr-keys`. `sonarr.shows.api_key._secret` is the same for Sonarr. |
-| `systemd.services.recyclarr-keys.serviceConfig.ExecStart` | Reads each app's API key from its `config.xml` before every sync, so no key is in the repo. The unit has `recyclarr-keys.description`, `recyclarr-keys.after`, and `serviceConfig.Type`. |
-| `systemd.services.recyclarr-keys.serviceConfig.RuntimeDirectory` | `/run/recyclarr-keys`, which only root can read (`serviceConfig.RuntimeDirectoryMode`). `serviceConfig.RuntimeDirectoryPreserve` keeps it for the sync. |
-| `systemd.services.recyclarr.requires` | `recyclarr-keys.service`, and `recyclarr.after` orders the sync after it. |
+| `services.recyclarr.configuration.radarr.movies.api_key._secret` | A file under `/run/arr-keys`, which the [arr-keys feature](arr-keys.md) writes. `sonarr.shows.api_key._secret` is the same for Sonarr. |
+| `systemd.services.recyclarr.requires` | `arr-keys.service`, which reads each app's API key from its `config.xml` before every sync, so no key is in the repo. `recyclarr.after` orders the sync after it. |
 | `systemd.services.recyclarr.serviceConfig.StateDirectoryMode` | `0700`, and `recyclarr.serviceConfig.UMask` is `0077`. The rendered config holds the API keys, and the nixpkgs module leaves it readable by every user. |
 
 ## What the module does not set
