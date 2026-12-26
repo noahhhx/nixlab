@@ -24,7 +24,7 @@ Both disks are partitioned and formatted by disko at install time.
 
 - **`/data` is one subvolume.** A hardlink cannot cross a subvolume, and Sonarr and Radarr hardlink finished downloads into the library. Do not split `/data/downloads` from `/data/media`.
 - **btrfs on the HDD** checksums every block. The drive can later get a second disk with `btrfs device add` and be converted to raid1 with `btrfs balance start -dconvert=raid1 -mconvert=raid1 /data`, or the drives can sit under mergerfs.
-- **A missing HDD does not stop the boot.** The mount is `nofail`, which keeps the boot from waiting for it. It has no device timeout, so a drive that is slow to spin up is still mounted when it appears, and the apps then start. Every app that uses `/data` has `RequiresMountsFor=/data`, so it does not start until the mount is up. The directories on `/data` come from a one-shot that waits for the mount, so nothing is written to the SSD.
+- **A missing HDD does not stop the boot.** The mount is `nofail`, which keeps the boot from waiting for it. A drive that is slow to spin up has systemd's default time limit, 90 seconds, to appear. After that the mount fails, and it needs the reset under [Limits](#limits). Every app that uses `/data` has `RequiresMountsFor=/data`, so it does not start until the mount is up. The directories on `/data` come from a one-shot that waits for the mount, so nothing is written to the SSD.
 - **Scrubs, SMART, and backups.** `services.btrfs.autoScrub` scrubs `/` and `/data` monthly. `services.smartd` runs a short self-test every day at 02:00 and a long one on Sundays at 03:00. Read the results with `sudo smartctl -a /dev/disk/by-id/<hdd>` and `journalctl -u smartd`.
 
 ## Install

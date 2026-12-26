@@ -15,8 +15,8 @@ let
   ];
 
   # The drive may be missing. The host must still boot, and the apps that need
-  # /data wait for the mount instead of writing to the SSD. There is no device
-  # timeout, because a drive that is slow to spin up must not leave the apps
+  # /data wait for the mount instead of writing to the SSD. systemd's default
+  # device timeout applies, so that a slow spin-up does not leave the apps
   # down. nofail already keeps the boot from waiting.
   hddMount = [
     "noatime"

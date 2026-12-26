@@ -6,7 +6,7 @@ The media server and the apps that feed it. The `media-stack` feature lives in `
 
 - **One feature holds the shared parts.** All the apps share the group `media`, the directories on `/data`, and the umask. If each app set them, one change would miss an app, and a hardlink would fail.
 - **Hardlinks keep a seeding torrent and the library on one copy.** Sonarr and Radarr hardlink a finished download into `/data/media`. That needs one filesystem and one subvolume for both, and a mode that the group can write. See [the nas host page](../hosts/nas.md).
-- **The old paths stay.** The apps moved from containers that used `/data/downloads`, `/data/media/movies`, and `/data/media/shows`. The module keeps those paths, so the Sonarr and Radarr databases work unchanged.
+- **The old paths stay.** The apps moved from containers that used `/data/downloads`, `/data/media/movies`, and `/data/media/shows`. The module keeps those paths, so the Radarr database works unchanged. Sonarr's second root folder and Jellyfin's libraries have to change. [The nas host page](../hosts/nas.md#move-the-state-from-the-old-containers) says how.
 - **The whole host uses the Mullvad exit node, and only qBittorrent has a kill switch.** Once the exit node is set, every app's internet traffic leaves through it, except LAN traffic. qBittorrent is the one tunnel-only user: if the exit node is gone, its packets are rejected. The other apps are not covered. They fall back to the home address.
 
 ## What the module sets
@@ -57,7 +57,7 @@ The media server and the apps that feed it. The `media-stack` feature lives in `
 
 ## What depends on the media stack
 
-- **The old containers' state.** The paths `/data/downloads`, `/data/media/movies`, and `/data/media/shows` and the app databases must stay as they are. [The nas host page](../hosts/nas.md) has the migration steps.
+- **The old containers' state.** The paths `/data/downloads`, `/data/media/movies`, and `/data/media/shows` must stay as they are, because the app databases name them. [The nas host page](../hosts/nas.md) has the migration steps.
 - **The `nas` host.** It imports this feature and the [mullvad-exit-node feature](mullvad-exit-node.md), and it provides the `/data` mount and the `media` directories' disk.
 - **The VM tests.** `vm-test-nas` boots the host and checks the units, the ports, the firewall, the hardlink, the kill switch, the qBittorrent settings, password, and old-format login, the unit's reaction to a missing `/data` or a failing nftables, and Jellyfin's `encoding.xml`. `vm-test-nas-reinstall` checks that a reinstall keeps the HDD. The VM has no iGPU, no internet, and no tailnet, so it cannot check transcoding, torrents, or the exit node.
 
