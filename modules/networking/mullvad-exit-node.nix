@@ -11,6 +11,10 @@
 
       uidOf = user: config.users.users.${user}.uid;
 
+      # A second, unrelated HTTPS server. It answers when the tunnel works,
+      # whether or not am.i.mullvad.net does.
+      otherCheck = "https://www.cloudflare.com/cdn-cgi/trace";
+
       # Tailscale's own "auto:any" is no use here. It prefers a node that has a
       # DERP home over every Mullvad node, which has none, so it picks the
       # VPS. This script picks a Mullvad node by itself and checks the choice.
@@ -28,6 +32,8 @@
             echo "usage: mullvad-exit-node COUNTRY_CODE..." >&2
             exit 2
           fi
+          mullvad_check=https://am.i.mullvad.net/json
+          other_check=${otherCheck}
           countries=("''${@^^}")
           countries_json=$(jq -nc '$ARGS.positional' --args "''${countries[@]}")
 
@@ -57,15 +63,40 @@
 
           current=$(jq -r '[(.Peer // {})[] | select(.ExitNode == true)] | first | .TailscaleIPs[0] // empty' <<<"$status")
 
+          # Ask Mullvad whether the traffic leaves through a Mullvad server.
+          # The answer is true, false, or unknown. Unknown is no answer at all:
+          # the request failed, or the reply is not the JSON that we expect.
+          mullvad_says() {
+            local body
+            body=$(curl -fsS --max-time 20 --retry 2 "$mullvad_check" 2>/dev/null) || { echo unknown; return; }
+            jq -r 'if (.mullvad_exit_ip | type) == "boolean" then (.mullvad_exit_ip | tostring) else "unknown" end' <<<"$body" 2>/dev/null || echo unknown
+          }
+
           # The current node is healthy when it is a Mullvad node that is online
           # and in an allowed country, and Mullvad itself says that the traffic
-          # leaves through a Mullvad server.
+          # leaves through a Mullvad server. These node checks come first.
           if [ -n "$current" ] \
             && jq -e --arg ip "$current" --argjson countries "$countries_json" \
-              'any(.[]; .ip == $ip and .online and (.country | IN($countries[])))' <<<"$nodes" >/dev/null \
-            && curl -fsS --max-time 20 --retry 2 https://am.i.mullvad.net/json | jq -e '.mullvad_exit_ip == true' >/dev/null; then
-            echo "exit node $current is a healthy Mullvad node. Nothing to change."
-            exit 0
+              'any(.[]; .ip == $ip and .online and (.country | IN($countries[])))' <<<"$nodes" >/dev/null; then
+            case $(mullvad_says) in
+              true)
+                echo "exit node $current is a healthy Mullvad node. Nothing to change."
+                exit 0
+                ;;
+              false)
+                echo "Mullvad says that the traffic does not leave through a Mullvad server. Rotating."
+                ;;
+              *)
+                # No answer says nothing about the tunnel. Ask an unrelated
+                # server. If it answers, the traffic gets out, and only the
+                # checker is down. If it does not, the tunnel is probably dead.
+                if curl -fsS --max-time 20 --retry 2 -o /dev/null "$other_check"; then
+                  echo "am.i.mullvad.net gives no usable answer, but $other_check answers, so the tunnel works and only the checker is down. Nothing to change."
+                  exit 0
+                fi
+                echo "Neither am.i.mullvad.net nor $other_check answers. The tunnel is probably dead. Rotating."
+                ;;
+            esac
           fi
 
           pick=""
@@ -118,6 +149,13 @@
 
         # A tunnel-only user that has no route into the tunnel, or whose exit
         # node is gone, gets a rejection and not a leak over the LAN.
+        #
+        # The second rule catches what the first cannot. A packet with no owning
+        # socket, such as one from a connection in TIME_WAIT, has no uid. It
+        # still has the tunnel address as its source, and over any interface
+        # but tailscale0 that address is a leak. Tailscale's own traffic and
+        # Jellyfin on the LAN use the LAN address there, so the rule does not
+        # touch them.
         networking.nftables.tables.nixlab-tunnel-only = lib.mkIf (cfg.tunnelOnlyUsers != [ ]) {
           family = "inet";
           content = ''
@@ -126,6 +164,8 @@
               meta skuid { ${
                 lib.concatMapStringsSep ", " (u: toString (uidOf u)) cfg.tunnelOnlyUsers
               } } oifname != { "lo", "tailscale0" } counter reject
+              ip saddr 100.64.0.0/10 oifname != { "lo", "tailscale0" } counter reject
+              ip6 saddr fd7a:115c:a1e0::/48 oifname != { "lo", "tailscale0" } counter reject
             }
           '';
         };
