@@ -862,7 +862,7 @@ let
       fake_start("radarr", 7878)
 
       def item(download_id, ident, status="warning", state="downloading", size=1000, left=1000, message="The download is stalled with no connections", protocol="torrent", **extra):
-          return {"id": ident, "downloadId": download_id, "title": f"Title of {download_id}", "protocol": protocol, "status": status, "trackedDownloadState": state, "size": size, "sizeleft": left, "errorMessage": message, **extra}
+          return {"id": ident, "downloadId": download_id, "title": f"Title of {download_id}", "protocol": protocol, "status": status, "trackedDownloadState": state, "size": size, "sizeleft": left, "errorMessage": message, "added": "2026-01-01T00:00:00Z", **extra}
 
       def set_queue(app, records):
           machine.succeed(f"printf %s {shlex.quote(json.dumps(records))} > /tmp/fake-{app}/queue.json")
@@ -900,6 +900,10 @@ let
           item("USENET", 35, protocol="usenet"),
           item("SLOW", 36, status="downloading", size=100000, left=100000, message=None),
           item("UNKNOWN", 37, unknown=True),
+          item("DISKFULL", 38, message="qBittorrent is reporting an error"),
+          item("NOFILES", 39, message="qBittorrent is reporting missing files"),
+          item("BYHAND", 40, added=None),
+          item("HUGE", 42, status="downloading", size=300 * 2**30, left=300 * 2**30, message=None),
       ]
       set_queue("sonarr", sonarr_queue)
       set_queue("radarr", [item("MOVIE", 41, status="warning")])
@@ -908,12 +912,15 @@ let
       # each run, so it passes 1% in every fourth run, and its strikes start over.
       for i in range(12):
           edit_item("sonarr", 36, sizeleft=100000 - 400 * i)
+          # 768 MiB in 12 runs is far below 1% of HUGE, but it is progress.
+          edit_item("sonarr", 42, sizeleft=300 * 2**30 - i * 64 * 2**20)
           sd_runs(1)
       assert deletes("sonarr") == [] and deletes("radarr") == [], (deletes("sonarr"), deletes("radarr"))
       assert sd_state_of("sonarr", "AAAA")["strikes"] == 11
       assert sd_state_of("sonarr", "SLOW")["strikes"] < 3
 
       edit_item("sonarr", 36, sizeleft=100000 - 400 * 12)
+      edit_item("sonarr", 42, sizeleft=300 * 2**30 - 12 * 64 * 2**20)
       rc, log = sd_run()
       assert rc == 0, log
       sonarr_deletes = deletes("sonarr")
@@ -938,9 +945,9 @@ let
       sd_runs(2)
       assert len(deletes("sonarr")) == 3 and len(deletes("radarr")) == 1
       saved = json.loads(machine.succeed(f"cat {sd_state}"))
-      assert sorted(saved["sonarr"]) == ["DONE", "IMPORTING", "PAUSED", "QUEUED", "SLOW"], saved
+      assert sorted(saved["sonarr"]) == ["BYHAND", "DISKFULL", "DONE", "HUGE", "IMPORTING", "NOFILES", "PAUSED", "QUEUED", "SLOW"], saved
       assert saved["radarr"] == {}, saved
-      for name in ["DONE", "IMPORTING", "PAUSED", "QUEUED"]:
+      for name in ["BYHAND", "DISKFULL", "DONE", "IMPORTING", "NOFILES", "PAUSED", "QUEUED"]:
           assert saved["sonarr"][name]["strikes"] == 0, (name, saved)
 
       # -- Progress starts the count over.
@@ -955,6 +962,20 @@ let
       sd_runs(11)
       assert deletes("sonarr") == [], deletes("sonarr")
       assert sd_state_of("sonarr", "PROG")["strikes"] == 11
+      sd_runs(1)
+      assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
+
+      # -- A host fault and a wait in the queue keep the strikes as they are.
+
+      sd_reset()
+      set_queue("sonarr", [item("HELD", 1)])
+      sd_runs(12)
+      stalled = get_queue("sonarr")[0]
+      for fields in [{"errorMessage": "qBittorrent is reporting an error"}, {"status": "queued", "errorMessage": None}]:
+          set_queue("sonarr", [{**stalled, **fields}])
+          sd_runs(2)
+          assert deletes("sonarr") == [] and sd_state_of("sonarr", "HELD")["strikes"] == 11
+      set_queue("sonarr", [stalled])
       sd_runs(1)
       assert deletes("sonarr") == [f"1?{delete_query}"], deletes("sonarr")
 

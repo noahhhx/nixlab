@@ -31,14 +31,16 @@ Each run does these steps:
 2. **It asks each app, one after the other.** An app that does not answer, or answers with an error, is logged and skipped, and the run exits 1 at the end. Its strikes stay as they were. The other app is not affected.
 3. **It skips an app whose download client is unavailable.** That is a health check `DownloadClientCheck` or `DownloadClientStatusCheck` in `/api/v3/health`, or a queue item with the status `downloadClientUnavailable`. Nothing changes for that app, and its strikes stay.
 4. **It reads the queue** from `/api/v3/queue`, page by page, with `includeUnknownSeriesItems=false` (`includeUnknownMovieItems=false` for Radarr), and keeps the torrents. A season pack has one record for each episode, all with the same `downloadId` and the size and `sizeleft` of the whole torrent, so records are grouped by `downloadId`, and a pack counts once.
-5. **It judges each torrent.** A torrent gets a strike when it should be downloading and its `sizeleft` has fallen by less than 1% of its size since the last real progress. Real progress sets the strikes to 0. The first run that sees a torrent only records it.
-   - **It should be downloading** when `trackedDownloadState` is `downloading` and the `status` is `downloading` or `warning` (qBittorrent's `stalledDL`, `missingFiles`, `error`), or `queued` with an `errorMessage` (`metaDL` and `forcedMetaDL`, a magnet link that has no metadata).
-   - **It gets no strike, and its record starts over,** when it is `queued` with no message (`queuedDL`), `paused` (`stoppedDL`), `completed`, or in any other state, such as `importPending`, `importing`, or `importBlocked`, or when all of it is downloaded.
+5. **It judges each torrent.** A torrent gets a strike when it should be downloading and its `sizeleft` has fallen by less than 1% of its size, or 256 MiB if that is less, since the last real progress. Real progress sets the strikes to 0. The first run that sees a torrent only records it.
+   - **It should be downloading** when `trackedDownloadState` is `downloading` and the `status` is `downloading` or `warning` (qBittorrent's `stalledDL`), or `queued` with an `errorMessage` (`metaDL` and `forcedMetaDL`, a magnet link that has no metadata).
+   - **It gets no strike, and keeps the ones it has,** when it is `queued` with no message (`queuedDL`), or when qBittorrent reports an error or missing files. A full disk puts every torrent in that state at once, and removing them would blocklist good releases. The script knows these two by the app's English message, so keep Sonarr and Radarr in English.
+   - **It gets no strike, and its record starts over,** when it was added by hand and not by the app, `paused` (`stoppedDL`), `completed`, or in any other state, such as `importPending`, `importing`, or `importBlocked`, or when all of it is downloaded.
 6. **It removes at 12 strikes** with `DELETE /api/v3/queue/{id}?removeFromClient=true&blocklist=true&skipRedownload=false`, once for each `downloadId`, and logs one line: the app, the title, and the strikes. The app deletes the torrent and its data from qBittorrent, blocklists the release, and searches again.
 7. **It saves the state**, in one atomic write. A torrent that is no longer in the queue is dropped. A missing or damaged file means that every torrent starts again at zero.
 
 ## What the module does not set
 
+- **No check that qBittorrent itself has peers.** The tunnel check shows that the host gets out through the tunnel. If only qBittorrent loses its connection for 6 hours, its torrents count as stalled.
 - **No setting in Sonarr or Radarr.** The search after a removal needs **Redownload** (`AutoRedownloadFailed`) to be on, in Settings, Download Clients, Failed Download Handling. It is on by default. With it off, the release is removed and blocklisted, and nothing replaces it.
 - **No qBittorrent password.** The script never talks to qBittorrent.
 - **No check of an item with no series or movie.** A torrent that the app cannot match belongs to nobody, so the script leaves it alone.
@@ -66,7 +68,7 @@ These come from the source of Sonarr v5.0.0.2997 and Radarr v7.0.3.10918, not fr
 
 ## Common tasks
 
-- To run it now, run `sudo systemctl start stalled-downloads`, and read `journalctl -u stalled-downloads`.
+- To run it now, run `sudo systemctl start stalled-downloads`, and read `journalctl -u stalled-downloads`. Every run counts, so a torrent without progress gets a strike from this one too.
 - To see the strikes, run `sudo cat /var/lib/stalled-downloads/state.json`. Each torrent has its size, its `sizeleft` at the last progress, and its strikes.
 - To start every torrent again from zero, delete that file.
 - To run the script by hand against another Sonarr, with no tunnel check and a state file of your own:

@@ -23,7 +23,9 @@ import urllib.parse
 import urllib.request
 
 # A run with less progress than this share of the torrent's size is a strike.
+# The cap keeps a very large torrent that downloads slowly.
 PROGRESS = 0.01
+PROGRESS_CAP = 256 * 2**20
 PAGE_SIZE = 1000
 
 # The query parameter that keeps items of an unknown series or movie out of
@@ -31,6 +33,13 @@ PAGE_SIZE = 1000
 UNKNOWN_ITEMS = {
     "sonarr": "includeUnknownSeriesItems",
     "radarr": "includeUnknownMovieItems",
+}
+
+# What the apps say when qBittorrent reports a fault of this host, such as a
+# full disk. It hits every torrent at once, and no torrent is to blame.
+HOST_FAULTS = {
+    "qBittorrent is reporting an error",
+    "qBittorrent is reporting missing files",
 }
 
 # The health checks that say the app cannot use its download client.
@@ -104,28 +113,36 @@ def numbers(group):
     return size, left
 
 
-def is_judged(record, size, left):
-    """True when the torrent is one that should be downloading. A queued,
-    paused, completed, importing, or import-pending torrent is not."""
+def verdict(record, size, left):
+    """What this run means for the torrent. "judge" when it should be
+    downloading, "hold" when it cannot download now through no fault of its
+    own, and "reset" when it is paused, completed, or importing."""
     if record.get("trackedDownloadState") != "downloading":
-        return False
-    if size > 0 and left == 0:
-        return False
+        return "reset"
+    # The app has no grab history for a torrent that was added by hand. It
+    # could delete such a torrent, but not blocklist or replace it.
+    if not record.get("added") or (size > 0 and left == 0):
+        return "reset"
     status = record.get("status")
-    if status in ("downloading", "warning"):
-        return True
+    message = record.get("errorMessage")
+    if message in HOST_FAULTS:
+        return "hold"
     # qBittorrent reports a torrent that is fetching metadata as queued, with a
     # message. One that waits for its turn is queued with no message.
-    return status == "queued" and bool(record.get("errorMessage"))
+    if status == "queued" and not message:
+        return "hold"
+    return "judge" if status in ("downloading", "warning", "queued") else "reset"
 
 
-def judge(old, size, left, judged):
+def judge(old, size, left, verdict):
     """The new entry for a torrent: its size, the sizeleft at the last real
     progress, and its strikes."""
     fresh = {"size": size, "sizeleft": left, "strikes": 0}
-    if not judged or old is None or old["size"] != size:
+    if verdict == "reset" or old is None or old["size"] != size:
         return fresh
-    if old["sizeleft"] - left >= max(size * PROGRESS, 1):
+    if verdict == "hold":
+        return old
+    if old["sizeleft"] - left >= max(min(size * PROGRESS, PROGRESS_CAP), 1):
         return fresh
     return {
         "size": size,
@@ -151,7 +168,7 @@ def process(name, base, key_path, old, limit):
     found = torrents(records)
     for download_id, group in found.items():
         size, left = numbers(group)
-        entry = judge(old.get(download_id), size, left, is_judged(group[0], size, left))
+        entry = judge(old.get(download_id), size, left, verdict(group[0], size, left))
         if entry["strikes"] < limit:
             entries[download_id] = entry
             continue
