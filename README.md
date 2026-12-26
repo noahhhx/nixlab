@@ -17,7 +17,7 @@ This repo is public. No credential or private network fact is in it. [docs/secre
 - sops-nix, which decrypts secrets with the host's SSH host key.
 - disko, so the host declares its disk layout in Nix.
 
-No host exists yet.
+One host exists: `nas`, the media server. [docs/hosts/nas.md](docs/hosts/nas.md) covers its disks, its install, and its first run.
 
 ## Use it
 
@@ -29,12 +29,12 @@ nix develop
 
 With direnv, the shell loads when you `cd` into the repo.
 
-- To install a new machine, follow [docs/add-a-host.md](docs/add-a-host.md).
+- To install a new machine, follow [docs/add-a-host.md](docs/add-a-host.md). For the `nas`, follow [docs/hosts/nas.md](docs/hosts/nas.md) too.
 - To push a change to running hosts, follow [docs/deploy.md](docs/deploy.md).
 - To add a password, token, or other credential, follow [docs/secrets.md](docs/secrets.md).
 - To check a change before you deploy it, run `./scripts/verify.sh`. The header of [scripts/verify.sh](scripts/verify.sh) lists the tiers.
 
-[docs/design.md](docs/design.md) explains why the repo is built this way. [docs/features/](docs/features/README.md) has a page for each feature, such as [Tailscale](docs/features/tailscale.md).
+[docs/design.md](docs/design.md) explains why the repo is built this way. [docs/features/](docs/features/README.md) has a page for each feature, such as [Tailscale](docs/features/tailscale.md), [Mullvad exit node](docs/features/mullvad-exit-node.md), and [Media stack](docs/features/media-stack.md).
 
 ## Layout
 
@@ -45,9 +45,11 @@ modules/
   hosts.nix                the hosts option, which builds nixosConfigurations
   deploy.nix               deploy-rs nodes and checks, one node per host
   verification.nix         formatter, checks, dev shell, vm-test-server
+  checks/                  vm-test-nas, which installs and boots the nas host
   lint.nix                 repo rules that nix checks
   core/                    the server bundle: base, users, secrets, disko
-  networking/              ssh, tailscale
+  networking/              ssh, tailscale, mullvad-exit-node
+  services/                media-stack
   hosts/                   one file per machine
 .sops.yaml                 who can decrypt each file under secrets/
 .gitleaks.toml             what the secret scan flags

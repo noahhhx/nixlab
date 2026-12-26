@@ -13,7 +13,7 @@ Install NixOS on a new machine from this repo with nixos-anywhere, then deploy i
 
 ## Steps
 
-The examples use the host name `mini1`. Replace it with your host name.
+The examples use the host name `mini1`. Replace it with your host name. For a host with several disks and btrfs subvolumes, see [hosts/nas.md](hosts/nas.md).
 
 1. Create `modules/hosts/mini1.nix`:
 

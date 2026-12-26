@@ -148,6 +148,14 @@ fresh
 perl -0pi -e 's/\n  vmTests\.tailscale = .*?\x27\x27;\n//s' "$WORK/r/modules/networking/tailscale.nix"
 expect fail "server feature without a VM test" "has no vmTests.tailscale" vm_eval
 
+echo "== the nas host"
+fresh
+expect pass "the nas host evaluates" "" host_eval nas
+
+fresh
+drop_line modules/services/media-stack.nix 'users.users.qbittorrent.uid'
+expect fail "tunnel-only user without a static uid" "needs a static users.users.qbittorrent.uid" host_eval nas
+
 echo "== module structure"
 fresh
 sed -i 's|^{$|{ specialArgs = { }; }|' "$WORK/r/modules/systems.nix"

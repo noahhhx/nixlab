@@ -109,5 +109,23 @@ The backup is on the same machine, in the same case. It protects against a bad c
 ## Limits
 
 - **No incoming peers.** Mullvad has no port forwarding, so the host cannot take incoming connections for torrents. Do not open a torrent port.
+- **A failed `/data` mount needs a reset.** When the drive is missing, the mount fails, and the apps that use `/data` do not start. After you fix it, run `sudo systemctl reset-failed`, because the failed attempts used up the mount's start limit, and then `sudo systemctl start data.mount` and the apps.
 - **The exit node can be wrong for up to 5 minutes.** If the exit node is set by hand to a node that is not Mullvad, the traffic of the kill switch's users leaves there until the next timer run.
 - **Not tested in the VM.** The iGPU, transcoding, torrents, the tailnet, and a real Mullvad node. `vm-test-nas` checks the rest.
+
+## The VM test
+
+`vm-test-nas` in `modules/checks/vm-test-nas.nix` uses disko's own install test on the real host. It partitions two virtual disks with the host's layout, installs the host onto them, boots it, and then checks:
+
+- The mounts are btrfs, from the declared subvolumes, with the SSD's and the HDD's mounts on separate devices.
+- Every app unit is active and answers on its port, and from a LAN-side network namespace only Jellyfin's port is open.
+- A file that qBittorrent writes, with the unit's own user, group, and umask, can be hardlinked into `/data/media/shows` by Sonarr, and Jellyfin can read it.
+- A process running as `qbittorrent` cannot reach a peer over an ordinary interface, and another user can. The test removes the kill-switch table to show that the table is what blocks it, and it puts the table back to show that the block returns. Loopback works, and so does an interface named `tailscale0`.
+- The exit node script, with a fake `tailscale` and a local TLS stand-in for am.i.mullvad.net, does nothing before login, fails and never sets the VPS when there is no Mullvad node, moves from the VPS to Mullvad, leaves a healthy node alone, rotates away from a dead, offline, or out-of-country node, and honours the order of the countries and the priority.
+- qBittorrent's declared settings are applied, a password set in the WebUI survives restarts, and a setting changed in the WebUI is reset.
+- btrbk makes a snapshot of `/var/lib` and sends the first copy whole and the second one incrementally.
+- A failing `/data` mount stops the apps from starting, and nothing is written into `/data` on the SSD.
+- Jellyfin's `encoding.xml` has `qsv`.
+
+The VM has no iGPU, no internet, and no tailnet, so none of those is tested. disko's test VM has 1 GB of memory, so the test turns on zram swap. Run it with `./scripts/verify.sh vm`. It needs KVM.
+
