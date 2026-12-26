@@ -706,6 +706,20 @@ let
       log = machine.succeed(f"journalctl -u qbittorrent.service --since @{started} --no-pager -o cat")
       assert "qBittorrent" in log and "for this session" not in log, log
 
+      # ---- Recyclarr gets the API keys that the apps made
+      #
+      # The VM has no internet, so the sync itself fails when it fetches the
+      # guide. The rendered config is what the test can check.
+
+      machine.execute("systemctl start recyclarr.service")
+      synced = json.loads(machine.succeed("cat /var/lib/recyclarr/config.yml"))
+      for instance in [synced["radarr"]["movies"], synced["sonarr"]["shows"]]:
+          url = f"{instance['base_url']}/api/v3/qualityprofile"
+          machine.succeed(f"curl -fsS --max-time 10 -o /dev/null -H 'X-Api-Key: {instance['api_key']}' {url}")
+          machine.fail(f"curl -fsS --max-time 10 -o /dev/null -H 'X-Api-Key: wrong' {url}")
+      assert machine.succeed("stat -c '%a %U' /run/recyclarr-keys").strip() == "700 root"
+      machine.fail("runuser -u noah -- cat /var/lib/recyclarr/config.yml")
+
       # ---- a backup snapshot of /var/lib on the HDD
 
       machine.succeed("echo one > /var/lib/nas-test-one")

@@ -29,6 +29,7 @@ in
       ./_facts/nas.nix
       nixos.media-stack
       nixos.mullvad-exit-node
+      nixos.recyclarr
     ];
 
     disko.devices.disk = {

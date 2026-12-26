@@ -8,3 +8,4 @@ Each page documents one feature module: why the servers use it, what the module 
 | [tailscale.md](tailscale.md) | `modules/networking/tailscale.nix` | Every host, through the `server` bundle |
 | [mullvad-exit-node.md](mullvad-exit-node.md) | `modules/networking/mullvad-exit-node.nix` | `nas`, through the `media-stack` feature |
 | [media-stack.md](media-stack.md) | `modules/services/media-stack.nix` | `nas` |
+| [recyclarr.md](recyclarr.md) | `modules/services/recyclarr.nix` | `nas` |
