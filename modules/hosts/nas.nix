@@ -2,10 +2,14 @@
 let
   inherit (config.flake.modules) nixos;
 
-  # The disks are named by ID, so that a changed /dev/sdX order cannot make the
-  # installer erase the wrong one. These two names cannot exist. An install
-  # fails until you replace them with the output of: ls -l /dev/disk/by-id
-  ssdId = "/dev/disk/by-id/CHANGE-ME-ssd-250GB";
+  # The disks have fixed names, so that a changed /dev/sdX order cannot make the
+  # installer erase the wrong one. The SSD has no wwn- name, and its ata- name
+  # carries the serial number, so it is named by its SATA port. Check the port
+  # before a reinstall if you moved a cable.
+  ssdId = "/dev/disk/by-path/pci-0000:00:17.0-ata-5";
+  # The HDD is not fitted yet, and this name cannot exist. It does not protect
+  # the SSD: the default install erases the SSD, and then fails on this name.
+  # When the drive is in, take its wwn- name from: ls -l /dev/disk/by-id
   hddId = "/dev/disk/by-id/CHANGE-ME-hdd-8TB";
 
   # One subvolume per mount, so that a snapshot of /var/lib holds no media.

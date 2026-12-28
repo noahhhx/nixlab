@@ -34,11 +34,38 @@ Both disks are partitioned and formatted by disko at install time.
 
 The generic steps are in [add-a-host.md](../add-a-host.md). This host differs in these ways.
 
-1. **Put in the real disk IDs.** `ssdId` and `hddId` at the top of `modules/hosts/nas.nix` are `CHANGE-ME` names that cannot exist, so an install fails before it erases anything. Boot the installer ISO, run `ls -l /dev/disk/by-id`, and use the `wwn-...` names of the two drives, not the `-part1` entries. Tell them apart by size. Do not use the `ata-...` name. It carries the drive's serial number, and this repo is public.
+1. **Put in the real disk names.** They are `ssdId` and `hddId` at the top of `modules/hosts/nas.nix`. Boot the installer ISO, run `ls -l /dev/disk/by-id`, and use the `wwn-...` name, not the `-part1` entries. Do not use the `ata-...` name. It carries the drive's serial number, and this repo is public. The current SSD has no `wwn-...` name, so `ssdId` names its SATA port instead, from `/dev/disk/by-path`. Before a reinstall, check that the SSD is still on that port. `hddId` is a `CHANGE-ME` placeholder until the HDD is fitted. **It does not protect the SSD.** The default install erases the SSD first, and only then fails on the missing HDD.
 2. **Install with nixos-anywhere**, as in step 4 of add-a-host.md, with `--flake .#nas` and `modules/hosts/_facts/nas.nix`. The facts file brings the firmware that the Realtek port and the iGPU need, so keep what `nixos-generate-config` writes.
 3. **Join the tailnet** as in step 6 of add-a-host.md, and disable key expiry.
 4. **Grant the Mullvad exit nodes.** In the Tailscale admin console, add the Mullvad add-on and grant this device. Without it, `systemctl start mullvad-exit-node` fails and says so.
 5. **Deploy**, `deploy .#nas`.
+
+### Add the HDD to a running host
+
+The host was installed on 2026-12-28 without the HDD, with a disko script that covered only the SSD. The installed system is the normal one: it already mounts `/data` and `/backup` by partition label, and waits for them. So do not run nixos-anywhere to add the drive, because that erases the SSD. Give the drive the layout that disko would have made:
+
+> [!WARNING]
+> This erases the drive in `HDD`. Check its size with `lsblk` first.
+
+```sh
+HDD=/dev/disk/by-id/wwn-XXXX
+sudo nix shell nixpkgs#gptfdisk -c sgdisk --clear --new=1:0:0 \
+	--change-name=1:disk-hdd-data --typecode=1:8300 "$HDD"
+sudo udevadm settle
+sudo mkfs.btrfs /dev/disk/by-partlabel/disk-hdd-data
+sudo mkdir -p /tmp/hdd
+sudo mount -t btrfs /dev/disk/by-partlabel/disk-hdd-data /tmp/hdd
+sudo btrfs subvolume create /tmp/hdd/data
+sudo btrfs subvolume create /tmp/hdd/backup
+sudo umount /tmp/hdd
+sudo reboot
+```
+
+Then put the drive's `wwn-...` name in `hddId`, and commit it.
+
+### If disko fails with "NTFS signature is missing"
+
+On the graphical 26.05 installer ISO, the default disko script failed twice right after `mkfs.btrfs`: `mount` tried NTFS on the new partition. The same `mount` worked a few seconds later, so it looks like a race. The filesystem is good. On a new install, continue with the two runs in [Reinstall](#reinstall-and-keep-the-hdd), the `format` mode and then the `mount` mode. They keep what exists.
 
 ## Reinstall and keep the HDD
 

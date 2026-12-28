@@ -10,6 +10,7 @@
 # After you change a key list, run: sops updatekeys secrets/<file>.yaml
 keys:
   - &admin_noah ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOdVA0ag7LQZYl8G6KTalXCTw3NqkWcuC+H4leugfobx
+  - &host_nas age14ls5r2uernw4eq8elv90vd2zl4cf0dty3jkwj79dvmdfvtarhczqjsnj3p
 creation_rules:
   - path_regex: secrets/[^/]+\.yaml$
     key_groups:
