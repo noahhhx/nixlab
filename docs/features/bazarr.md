@@ -25,8 +25,8 @@ The nixpkgs module turns `settings` into `DYNACONF_*` environment variables. The
 
 ## What the module does not set
 
-- **No language profile.** The profile that asks for English forced subtitles lives in Bazarr's database. Make it in the web UI, and assign it to the series and the movies.
-- **No subtitle providers.** The providers and their accounts are in the web UI too.
+- **No language profile.** The profile lives in Bazarr's database. [Common tasks](#common-tasks) has its two rows.
+- **No subtitle providers.** The providers and their accounts are in the web UI too. For English forced subtitles, use OpenSubtitles.com, SubDL, or SubSource. Each one needs an account or an API key.
 - **No login for the web UI.** Set one in the web UI. Without one, anyone who can reach the port has full access.
 - **No open port.** Port 6767 is reachable over `tailscale0`, which the tailscale feature trusts, and not from the LAN.
 - **No fixed user id.** `bazarr` gets an id when the host first activates it, as Sonarr and Radarr do.
@@ -40,6 +40,7 @@ The nixpkgs module turns `settings` into `DYNACONF_*` environment variables. The
 
 ## Common tasks
 
-- To set up Bazarr after a deploy, open `http://nas:6767` over the tailnet. Set a login, add providers, make a language profile that has English with the forced option, and make it the default for series and movies.
+- To set up Bazarr after a deploy, open `http://nas:6767` over the tailnet. Set a login, add providers, and make the language profile below the default for series and movies.
+- To make the language profile, add English twice. Set one row to forced, and include it only when the audio is English. Set the other row to normal, and exclude it when the audio is English. Do not ask for forced subtitles on foreign audio. Jellyfin prefers an external file, so a forced file would replace the full track.
 - To check the connection, read Bazarr's status page, which shows the Sonarr and Radarr versions, or run `journalctl -u bazarr`.
 - To use a new key after a change in an app, run `sudo systemctl restart bazarr`. That runs `arr-keys` first.

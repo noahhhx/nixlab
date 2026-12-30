@@ -1,6 +1,6 @@
 # The nas host
 
-The `nas` host in `modules/hosts/nas.nix` is the media server. It runs Jellyfin, Sonarr, Radarr, Prowlarr, Seerr, FlareSolverr, and qBittorrent. It joins the tailnet, and the whole host's internet traffic leaves through a Mullvad exit node. A kill switch covers only qBittorrent: if the exit node is gone, the other apps fall back to the home address, and qBittorrent gets errors and sends nothing. The [media-stack](../features/media-stack.md) and [mullvad-exit-node](../features/mullvad-exit-node.md) features hold the setup. This page covers what is specific to this machine: the disks, the install, the reinstall, the first run, moving state from the old containers, and the backups.
+The `nas` host in `modules/hosts/nas.nix` is the media server. It runs Jellyfin, Sonarr, Radarr, Bazarr, Prowlarr, Seerr, FlareSolverr, and qBittorrent. It joins the tailnet, and the whole host's internet traffic leaves through a Mullvad exit node. A kill switch covers only qBittorrent: if the exit node is gone, the other apps fall back to the home address, and qBittorrent gets errors and sends nothing. The [media-stack](../features/media-stack.md) and [mullvad-exit-node](../features/mullvad-exit-node.md) features hold the setup. This page covers what is specific to this machine: the disks, the install, the reinstall, the first run, moving state from the old containers, and the backups.
 
 ## Hardware
 
@@ -63,7 +63,7 @@ sudo reboot
 
 Then put the drive's `wwn-...` name in `hddId`, and commit it.
 
-If Sonarr and Radarr have never started, `arr-keys` and `recyclarr` can fail once, because the apps have not made their API keys yet. When both apps run, run `sudo systemctl start recyclarr`.
+On a first start, `arr-keys` waits up to two minutes for Sonarr and Radarr to make their API keys. If the wait runs out, `recyclarr` and `bazarr` do not start. When both apps run, run `sudo systemctl start recyclarr bazarr`.
 
 A reboot stops a long SMART test, so start one only after the last reboot.
 
@@ -136,6 +136,8 @@ What each claim rests on:
 4. **Set the qBittorrent password**, as the next section says.
 5. **Set up the apps** over the tailnet: Prowlarr on port 9696, Sonarr on 8989, Radarr on 7878, Seerr on 5055, and Jellyfin on 8096. In Sonarr and Radarr, add qBittorrent as the download client with host `localhost`, port 8080, and the WebUI user and password. Set the root folders to `/data/media/shows` and `/data/media/movies`. In Prowlarr, add FlareSolverr at `http://localhost:8191`. In Sonarr and Radarr, check that Settings, Download Clients, Failed Download Handling has **Redownload** on. It is on by default, and the [stalled-downloads feature](../features/stalled-downloads.md) needs it to search again after it removes a torrent. On every indexer in both apps, set **Fail Downloads** to Executables and Potentially Dangerous, and turn on **Reject Blocklisted Torrent Hashes While Grabbing**. In Prowlarr, turn on the same hash option under Settings, Apps, for both apps. qBittorrent already skips `.exe` files, and with these settings the app also blocklists the fake release and searches again. A Prowlarr sync keeps Fail Downloads, but a new indexer starts without it.
 6. **Add the libraries in Jellyfin** at `/data/media/shows` and `/data/media/movies`. Under Playback, check that hardware acceleration shows Intel QuickSync, and play something that needs a transcode. The module's settings come back at every restart.
+7. **Set up Bazarr** on port 6767, as [its page](../features/bazarr.md#common-tasks) says.
+8. **Set the subtitles of each Jellyfin user**, under Playback and Subtitles. Set the subtitle mode to Smart, the subtitle and audio languages to English, and turn off **Play default audio track regardless of language** and **Set subtitle track based on previous item**. Smart shows forced subtitles on English audio and full subtitles on other audio. An audio track with no language counts as foreign, so tag it.
 
 ## Set the qBittorrent password
 
