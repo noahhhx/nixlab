@@ -45,7 +45,7 @@ The media server and the apps that feed it. The `media-stack` feature lives in `
 | `services.jellyfin.transcoding.throttleTranscoding` | On, and `transcoding.enableToneMapping` is on. |
 | `systemd.services.jellyfin.environment.LIBVA_DRIVER_NAME` | `iHD`, the driver of `intel-media-driver`, so that VA-API does not fall back to the old one. |
 | `hardware.graphics.enable` | Turns on the graphics stack. `hardware.graphics.extraPackages` adds `intel-media-driver`, `vpl-gpu-rt`, and `intel-compute-runtime`. |
-| `networking.firewall.allowedTCPPorts` | 8096, and `networking.firewall.allowedUDPPorts` is 7359. Only Jellyfin is open on the LAN, with its web port and its client discovery port. Everything else is reachable only over `tailscale0`, which the [tailscale feature](tailscale.md) trusts. |
+| `networking.firewall.allowedTCPPorts` | 5055 and 8096, and `networking.firewall.allowedUDPPorts` is 7359. Only Jellyfin and Seerr are open on the LAN: Jellyfin with its web port and its client discovery port, and Seerr with its web port, so that Wholphin on the TV can send requests. Everything else is reachable only over `tailscale0`, which the [tailscale feature](tailscale.md) trusts. |
 | `systemd.services.flaresolverr.serviceConfig.MemoryMax` | 1 GB. Its Chromium leaks memory, and an unbounded container once hung the old host. systemd kills it at the limit, and the unit restarts. |
 
 ## What the module does not set

@@ -252,7 +252,7 @@ let
       machine.succeed("systemctl is-active media-dirs.service")
       assert machine.succeed("stat -c '%a %U:%G' /data/media/movies /data/media/shows /data/downloads").split("\n")[:3] == ["2775 root:media"] * 3
 
-      # ---- only Jellyfin is open to the LAN
+      # ---- only Jellyfin and Seerr are open to the LAN
       #
       # A network namespace on a veth pair plays a LAN client. Its interface is
       # not trusted by the firewall.
@@ -292,12 +292,13 @@ let
           machine.fail(f"ip netns exec lan curl -sS --max-time 3 http://192.0.2.1:{port}/")
           return probe(port) > before
 
-      for port in [8989, 7878, 9696, 5055, 8191, 8080]:
+      for port in [8989, 7878, 9696, 8191, 8080]:
           assert lan_refused(port), (port, machine.succeed("nft list chain inet nixos-fw input"))
-      # Jellyfin's port is open, so its SYN does not fall through.
-      before = probe(8096)
-      machine.succeed("ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:8096/health")
-      assert probe(8096) == before
+      # Jellyfin's and Seerr's ports are open, so their SYNs do not fall through.
+      for port, path in [(8096, "health"), (5055, "api/v1/status")]:
+          before = probe(port)
+          machine.succeed(f"ip netns exec lan curl -fsS --max-time 10 http://192.0.2.1:{port}/{path}")
+          assert probe(port) == before, port
 
       # Open qBittorrent's port in the running ruleset. It still does not answer,
       # but the firewall no longer refuses it, and the counter shows that. The

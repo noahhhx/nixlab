@@ -180,9 +180,13 @@ in
         ];
       };
 
-      # Only Jellyfin is open to the LAN. The rest is reachable over tailscale0,
-      # which the tailscale feature trusts.
-      networking.firewall.allowedTCPPorts = [ 8096 ];
+      # Only Jellyfin and Seerr are open to the LAN. Seerr is for the TV, where
+      # Wholphin sends its requests. The rest is reachable over tailscale0, which
+      # the tailscale feature trusts.
+      networking.firewall.allowedTCPPorts = [
+        5055
+        8096
+      ];
       networking.firewall.allowedUDPPorts = [ 7359 ];
 
       systemd.services = lib.mkMerge [
