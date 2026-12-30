@@ -209,7 +209,11 @@ The nixpkgs Jellyfin is version 12. The old one was 10.11. **The upgrade changes
 5. **Run a full library scan** after the paths change.
 6. **Check the watch history** of the users, on a few titles that they have watched, before you retire the old server.
 
-Watch history that survives the path change is **untested**. A changed path may make the scan treat a title as a new item and drop its history. Nobody has checked that here. Keep the old server until you have.
+The move was done on 2026-12-30, from Jellyfin 10.11.6 to 12.4. These are the lessons:
+
+- **The new Jellyfin removes every item whose path is outside a library, at its first start.** The scan adds them again under the new paths. It brought back about three quarters of the watched marks.
+- **Replay the rest.** Match the old and new databases by user and by the path below `movies/` or `shows/`, and post each missing entry to `/UserItems/<id>/UserData`. That restored 1,086 of 1,087 watched marks and every resume point. So keep the old `jellyfin.db`.
+- **Before the first start, change `/config/` to `/var/lib/jellyfin/`** in the `Path` columns of `BaseItems` and `BaseItemImageInfos` and in `BaseItems.Data`, or the artwork is lost. Set the library paths in `root/default/<library>/options.xml` and its `.mblink` files then too.
 
 ### qBittorrent
 
