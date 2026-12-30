@@ -12,12 +12,24 @@
       # key needs no second copy.
       readKeys = pkgs.writeShellApplication {
         name = "arr-keys";
-        runtimeInputs = [ pkgs.gnused ];
+        runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gnused
+        ];
         text = ''
           umask 077
           read_key() {
-            local key
-            key=$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' "$2/config.xml")
+            local key tries=0
+            # On the first start, the app has not written its config yet.
+            # Bazarr requires this unit and does not start again by itself.
+            while :; do
+              key=$(sed -n 's:.*<ApiKey>\([^<]*\)</ApiKey>.*:\1:p' "$2/config.xml" 2>/dev/null || true)
+              if [ -n "$key" ] || [ "$tries" -ge 120 ]; then
+                break
+              fi
+              tries=$((tries + 1))
+              sleep 1
+            done
             if [ -z "$key" ]; then
               echo "no API key in $2/config.xml" >&2
               exit 1

@@ -34,7 +34,7 @@ The nixpkgs module turns `settings` into `DYNACONF_*` environment variables. The
 ## What depends on Bazarr
 
 - **The media stack.** The module needs `media-dirs.service` and the `media` group, and the host must import `media-stack`.
-- **The apps' keys.** [arr-keys](arr-keys.md) must have read both keys. On a fresh host, Sonarr and Radarr must have started once. Until then, `bazarr` fails to start, and `sudo systemctl start bazarr` works after both apps run.
+- **The apps' keys.** [arr-keys](arr-keys.md) must have read both keys. On a fresh host, it waits up to two minutes for Sonarr and Radarr to write them. Bazarr requires it and does not start again by itself, so if the wait runs out, run `sudo systemctl start bazarr` after both apps run.
 - **Jellyfin.** Jellyfin lists a `.srt` file next to a video as a subtitle track after a library scan. Which track plays is a setting in Jellyfin, not here.
 - **The internet.** Providers are online services. `vm-test-nas` has none, so it checks that Bazarr signs in to the apps and can write a file, not that it finds a subtitle.
 

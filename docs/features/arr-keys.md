@@ -12,7 +12,7 @@ Sonarr and Radarr make their own API keys and keep them in `config.xml`. This fe
 
 | Setting | Effect |
 |---|---|
-| `systemd.services.arr-keys.serviceConfig.ExecStart` | Reads the `ApiKey` from `config.xml` in each app's data directory, and writes `/run/arr-keys/sonarr` and `/run/arr-keys/radarr`. It fails when a file has no key. The unit has `arr-keys.description` and `arr-keys.after`, which orders it after both apps, and `serviceConfig.Type` is `oneshot`. |
+| `systemd.services.arr-keys.serviceConfig.ExecStart` | Reads the `ApiKey` from `config.xml` in each app's data directory, and writes `/run/arr-keys/sonarr` and `/run/arr-keys/radarr`. It waits up to two minutes for a key, because an app writes `config.xml` a few seconds after its first start, and fails when a file still has none. The unit has `arr-keys.description` and `arr-keys.after`, which orders it after both apps, and `serviceConfig.Type` is `oneshot`. |
 | `systemd.services.arr-keys.serviceConfig.RuntimeDirectory` | `arr-keys`, which is `/run/arr-keys`, with `serviceConfig.RuntimeDirectoryMode` `0700`, so that only root can read it. `serviceConfig.RuntimeDirectoryPreserve` keeps the files after the oneshot ends. |
 
 A unit that needs the keys sets `requires` and `after` to `arr-keys.service`, so that the keys are fresh when it starts. A unit that runs as another user passes the files in with `LoadCredential`.
