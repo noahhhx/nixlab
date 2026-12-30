@@ -202,8 +202,8 @@ let
 
       machine.wait_for_unit("multi-user.target")
 
-      apps = ["jellyfin", "sonarr", "radarr", "prowlarr", "seerr", "flaresolverr", "qbittorrent"]
-      data_apps = ["jellyfin", "sonarr", "radarr", "qbittorrent"]
+      apps = ["jellyfin", "sonarr", "radarr", "prowlarr", "seerr", "flaresolverr", "qbittorrent", "bazarr"]
+      data_apps = ["jellyfin", "sonarr", "radarr", "qbittorrent", "bazarr"]
 
 
       def device_of(mountpoint):
@@ -246,6 +246,7 @@ let
           ("seerr", "http://localhost:5055/api/v1/status"),
           ("flaresolverr", "http://localhost:8191/"),
           ("qbittorrent", "http://localhost:8080/"),
+          ("bazarr", "http://localhost:6767/api/system/ping"),
       ]:
           machine.wait_until_succeeds(f"curl -fsS --max-time 10 {url}", timeout=300)
 
@@ -292,7 +293,7 @@ let
           machine.fail(f"ip netns exec lan curl -sS --max-time 3 http://192.0.2.1:{port}/")
           return probe(port) > before
 
-      for port in [8989, 7878, 9696, 8191, 8080]:
+      for port in [8989, 7878, 9696, 8191, 8080, 6767]:
           assert lan_refused(port), (port, machine.succeed("nft list chain inet nixos-fw input"))
       # Jellyfin's and Seerr's ports are open, so their SYNs do not fall through.
       for port, path in [(8096, "health"), (5055, "api/v1/status")]:
@@ -314,7 +315,7 @@ let
       def unit_property(unit, prop):
           return machine.succeed(f"systemctl show -p {prop} --value {unit}.service").strip()
 
-      for unit in ["sonarr", "radarr", "qbittorrent"]:
+      for unit in ["sonarr", "radarr", "qbittorrent", "bazarr"]:
           assert unit_property(unit, "Group") == "media", unit
           assert unit_property(unit, "UMask") == "0002", unit
           pid = unit_property(unit, "MainPID")
@@ -802,6 +803,71 @@ let
           machine.fail(f"curl -fsS --max-time 10 -o /dev/null -H 'X-Api-Key: wrong' {url}")
       assert machine.succeed("stat -c '%a %U' /run/arr-keys").strip() == "700 root"
       machine.fail("runuser -u noah -- cat /var/lib/recyclarr/config.yml")
+
+      # ---- Bazarr signs in to the real Sonarr and Radarr
+      #
+      # Bazarr asks Sonarr and Radarr for their versions with the keys that
+      # arr-keys read from them. The apps refuse a key that is not theirs, so a
+      # version in Bazarr's status shows that the keys work. Bazarr makes its
+      # own key for its API.
+
+      bazarr_key = machine.succeed("sed -n 's/^  apikey: //p' /var/lib/bazarr/config/config.yaml | head -1").strip()
+      assert bazarr_key, machine.succeed("cat /var/lib/bazarr/config/config.yaml")
+      machine.fail("curl -fsS --max-time 10 -o /dev/null http://localhost:6767/api/system/status")
+
+      def bazarr_status():
+          return json.loads(machine.succeed(f"curl -fsS --max-time 30 -H 'X-API-KEY: {bazarr_key}' http://localhost:6767/api/system/status"))["data"]
+
+      def arr_version(app, port):
+          return json.loads(machine.succeed(f"curl -fsS --max-time 10 -H 'X-Api-Key: {open_key(app)}' http://localhost:{port}/api/v3/system/status"))["version"]
+
+      def open_key(app):
+          return machine.succeed(f"cat /run/arr-keys/{app}").strip()
+
+      status = bazarr_status()
+      assert status["sonarr_version"] == arr_version("sonarr", 8989), status
+      assert status["radarr_version"] == arr_version("radarr", 7878), status
+      assert re.fullmatch(r"\d+(\.\d+)+", status["sonarr_version"]), status
+
+      # The environment of the process holds the settings that the module
+      # declares, and the web UI cannot undo them.
+      pid = unit_property("bazarr", "MainPID")
+      environ = machine.succeed(f"cat /proc/{pid}/environ").split("\0")
+      for name, value in {
+          "DYNACONF_general__use_sonarr": "@json true",
+          "DYNACONF_general__use_radarr": "@json true",
+          "DYNACONF_general__use_embedded_subs": "@json true",
+          "DYNACONF_sonarr__port": "@json 8989",
+          "DYNACONF_radarr__port": "@json 7878",
+      }.items():
+          assert f"{name}={value}" in environ, (name, [e for e in environ if e.startswith("DYNACONF")])
+      # The keys reach the process through its environment. They are in neither
+      # the unit file nor the store.
+      unit_file = machine.succeed("systemctl cat bazarr.service")
+      for app in ["sonarr", "radarr"]:
+          assert open_key(app) not in unit_file, app
+          assert any(e.startswith(f"DYNACONF_{app}__apikey=") for e in environ), app
+
+      # The unit waits for the keys and for /data, and is not open to the LAN.
+      for dependency in ["arr-keys.service", "media-dirs.service", "data.mount"]:
+          assert dependency in unit_property("bazarr", "Requires").split(), dependency
+          assert dependency in unit_property("bazarr", "After").split(), dependency
+
+      # Bazarr writes a subtitle next to a video, in the sandbox of its unit,
+      # and Jellyfin can read it.
+      machine.succeed(
+          "systemd-run --wait --collect -p User=bazarr -p Group=media -p UMask=0002 "
+          "-p PrivateUsers=true -p ProtectSystem=full "
+          "sh -c 'printf \"1\\n00:00:01,000 --> 00:00:02,000\\nHello\\n\" > /data/media/shows/Show/s01e01.en.forced.srt'"
+      )
+      assert machine.succeed("stat -c %U:%G:%a /data/media/shows/Show/s01e01.en.forced.srt").strip() == "bazarr:media:664"
+      assert "Hello" in machine.succeed("runuser -u jellyfin -- cat /data/media/shows/Show/s01e01.en.forced.srt")
+      machine.succeed("rm /data/media/shows/Show/s01e01.en.forced.srt")
+
+      # Only root reads the keys, and the unit's user cannot get them from the
+      # run directory either.
+      machine.fail("runuser -u noah -- cat /run/arr-keys/sonarr")
+      machine.fail("runuser -u bazarr -- cat /run/arr-keys/sonarr")
 
       # ---- stalled-downloads removes a torrent that makes no progress
       #
