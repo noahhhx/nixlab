@@ -7,10 +7,7 @@ let
   # carries the serial number, so it is named by its SATA port. Check the port
   # before a reinstall if you moved a cable.
   ssdId = "/dev/disk/by-path/pci-0000:00:17.0-ata-5";
-  # The HDD is not fitted yet, and this name cannot exist. It does not protect
-  # the SSD: the default install erases the SSD, and then fails on this name.
-  # When the drive is in, take its wwn- name from: ls -l /dev/disk/by-id
-  hddId = "/dev/disk/by-id/CHANGE-ME-hdd-8TB";
+  hddId = "/dev/disk/by-id/wwn-0x5000c50115105651";
 
   # One subvolume per mount, so that a snapshot of /var/lib holds no media.
   ssdMount = [

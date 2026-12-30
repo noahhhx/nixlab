@@ -34,7 +34,7 @@ Both disks are partitioned and formatted by disko at install time.
 
 The generic steps are in [add-a-host.md](../add-a-host.md). This host differs in these ways.
 
-1. **Put in the real disk names.** They are `ssdId` and `hddId` at the top of `modules/hosts/nas.nix`. Boot the installer ISO, run `ls -l /dev/disk/by-id`, and use the `wwn-...` name, not the `-part1` entries. Do not use the `ata-...` name. It carries the drive's serial number, and this repo is public. The current SSD has no `wwn-...` name, so `ssdId` names its SATA port instead, from `/dev/disk/by-path`. Before a reinstall, check that the SSD is still on that port. `hddId` is a `CHANGE-ME` placeholder until the HDD is fitted. **It does not protect the SSD.** The default install erases the SSD first, and only then fails on the missing HDD.
+1. **Put in the real disk names.** They are `ssdId` and `hddId` at the top of `modules/hosts/nas.nix`. Boot the installer ISO, run `ls -l /dev/disk/by-id`, and use the `wwn-...` name, not the `-part1` entries. Do not use the `ata-...` name. It carries the drive's serial number, and this repo is public. The current SSD has no `wwn-...` name, so `ssdId` names its SATA port instead, from `/dev/disk/by-path`. Before a reinstall, check that the SSD is still on that port. Do not use `/dev/sda` or `/dev/sdb`. The two disks swapped those names on a reboot.
 2. **Install with nixos-anywhere**, as in step 4 of add-a-host.md, with `--flake .#nas` and `modules/hosts/_facts/nas.nix`. The facts file brings the firmware that the Realtek port and the iGPU need, so keep what `nixos-generate-config` writes.
 3. **Join the tailnet** as in step 6 of add-a-host.md, and disable key expiry.
 4. **Grant the Mullvad exit nodes.** In the Tailscale admin console, add the Mullvad add-on and grant this device. Without it, `systemctl start mullvad-exit-node` fails and says so.
@@ -42,7 +42,7 @@ The generic steps are in [add-a-host.md](../add-a-host.md). This host differs in
 
 ### Add the HDD to a running host
 
-The host was installed on 2026-12-28 without the HDD, with a disko script that covered only the SSD. The installed system is the normal one: it already mounts `/data` and `/backup` by partition label, and waits for them. So do not run nixos-anywhere to add the drive, because that erases the SSD. Give the drive the layout that disko would have made:
+The host was installed on 2026-12-28 without the HDD, with a disko script that covered only the SSD. The HDD was added on 2026-12-30 with the commands below. Use them again for a replacement drive. The installed system already mounts `/data` and `/backup` by partition label, and waits for them. So do not run nixos-anywhere to add the drive, because that erases the SSD. Give the drive the layout that disko would have made:
 
 > [!WARNING]
 > This erases the drive in `HDD`. Check its size with `lsblk` first.
@@ -62,6 +62,10 @@ sudo reboot
 ```
 
 Then put the drive's `wwn-...` name in `hddId`, and commit it.
+
+If Sonarr and Radarr have never started, `arr-keys` and `recyclarr` can fail once, because the apps have not made their API keys yet. When both apps run, run `sudo systemctl start recyclarr`.
+
+A reboot stops a long SMART test, so start one only after the last reboot.
 
 ### If disko fails with "NTFS signature is missing"
 
