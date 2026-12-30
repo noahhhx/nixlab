@@ -854,15 +854,18 @@ let
           assert dependency in unit_property("bazarr", "After").split(), dependency
 
       # Bazarr writes a subtitle next to a video, in the sandbox of its unit,
-      # and Jellyfin can read it.
+      # and Jellyfin can read it. Sonarr made the folder and the video, with
+      # its own umask, as it does for a new series.
+      srt = "/data/media/shows/Subtitled/s01e01.en.forced.srt"
+      machine.succeed("runuser -u sonarr -- sh -c 'umask 0002 && mkdir -p /data/media/shows/Subtitled && echo episode > /data/media/shows/Subtitled/s01e01.mkv'")
       machine.succeed(
           "systemd-run --wait --collect -p User=bazarr -p Group=media -p UMask=0002 "
           "-p PrivateUsers=true -p ProtectSystem=full "
-          "sh -c 'printf \"1\\n00:00:01,000 --> 00:00:02,000\\nHello\\n\" > /data/media/shows/Show/s01e01.en.forced.srt'"
+          f"sh -c 'printf \"1\\n00:00:01,000 --> 00:00:02,000\\nHello\\n\" > {srt}'"
       )
-      assert machine.succeed("stat -c %U:%G:%a /data/media/shows/Show/s01e01.en.forced.srt").strip() == "bazarr:media:664"
-      assert "Hello" in machine.succeed("runuser -u jellyfin -- cat /data/media/shows/Show/s01e01.en.forced.srt")
-      machine.succeed("rm /data/media/shows/Show/s01e01.en.forced.srt")
+      assert machine.succeed(f"stat -c %U:%G:%a {srt}").strip() == "bazarr:media:664"
+      assert "Hello" in machine.succeed(f"runuser -u jellyfin -- cat {srt}")
+      machine.succeed("rm -r /data/media/shows/Subtitled")
 
       # Only root reads the keys, and the unit's user cannot get them from the
       # run directory either.
