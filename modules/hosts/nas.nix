@@ -28,6 +28,7 @@ in
   hosts.nas.module = {
     imports = [
       ./_facts/nas.nix
+      nixos.bazarr
       nixos.media-stack
       nixos.mullvad-exit-node
       nixos.recyclarr
