@@ -1,6 +1,6 @@
 # Arr keys
 
-Sonarr and Radarr make their own API keys and keep them in `config.xml`. This feature copies them to files that only root can read, so that other units can use them. The `arr-keys` feature lives in `modules/services/arr-keys.nix`. [Recyclarr](recyclarr.md) and [stalled-downloads](stalled-downloads.md) import it, and the `nas` host gets it through them.
+Sonarr and Radarr make their own API keys and keep them in `config.xml`. This feature copies them to files that only root can read, so that other units can use them. The `arr-keys` feature lives in `modules/services/arr-keys.nix`. [Bazarr](bazarr.md), [Recyclarr](recyclarr.md) and [stalled-downloads](stalled-downloads.md) import it, and the `nas` host gets it through them.
 
 ## Why the nas host uses it
 
@@ -24,6 +24,7 @@ A unit that needs the keys sets `requires` and `after` to `arr-keys.service`, so
 
 ## What depends on arr keys
 
+- **[Bazarr](bazarr.md)** loads them as credentials.
 - **[Recyclarr](recyclarr.md)** reads `/run/arr-keys/sonarr` and `/run/arr-keys/radarr` for its config.
 - **[Stalled downloads](stalled-downloads.md)** loads them as credentials.
 - **The apps' data directories.** The module reads `services.sonarr.dataDir` and `services.radarr.dataDir`. On a fresh host, the apps must have started once, so that `config.xml` has a key.
