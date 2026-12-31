@@ -6,7 +6,7 @@ The NixOS configuration for my homelab servers. One flake defines every server, 
 
 | Host | Role | Runs |
 |---|---|---|
-| [nas](docs/hosts/nas.md) | Media server | Jellyfin, Seerr, Sonarr, Radarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent |
+| [nas](docs/hosts/nas.md) | Media server | Jellyfin, Seerr, Sonarr, Radarr, Bazarr, Prowlarr, FlareSolverr, qBittorrent, Samba |
 
 ## Every server gets
 

@@ -32,6 +32,7 @@ in
       nixos.media-stack
       nixos.mullvad-exit-node
       nixos.recyclarr
+      nixos.samba
       nixos.stalled-downloads
     ];
 
@@ -145,6 +146,13 @@ in
         subvolume."/var/lib" = {
           snapshot_name = "var-lib";
           target."/backup" = { };
+        };
+        # Local snapshots only, on the HDD beside the backups. They are on the
+        # same disk as the files, so a dead drive takes both.
+        subvolume."/data/files" = {
+          snapshot_name = "files";
+          snapshot_dir = "/backup";
+          snapshot_preserve = "14d 8w";
         };
       };
     };

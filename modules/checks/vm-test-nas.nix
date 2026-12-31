@@ -1194,7 +1194,7 @@ let
       machine.succeed("systemctl start btrbk-nas.service")
 
       snapshots = sorted(machine.succeed("ls /.snapshots").split())
-      backups = sorted(machine.succeed("ls /backup").split())
+      backups = sorted(b for b in machine.succeed("ls /backup").split() if b.startswith("var-lib."))
       assert len(snapshots) == 2 and all(s.startswith("var-lib.") for s in snapshots), snapshots
       assert len(backups) == 2 and all(b.startswith("var-lib.") for b in backups), backups
       machine.succeed(f"test -f /backup/{backups[0]}/nas-test-one")
@@ -1208,11 +1208,105 @@ let
       assert log.count("*** /backup/var-lib.") == 1 and log.count(">>> /backup/var-lib.") == 1, log
       assert device_of("/backup") != device_of("/.snapshots")
 
+      # ---- Samba shares /data/files and /data/media over SMB
+
+      smbclient = "${pkgs.samba}/bin/smbclient"
+      smb_password = "smb-test-only-password"
+      files_backups = lambda: sorted(b for b in machine.succeed("ls /backup").split() if b.startswith("files."))
+      machine.wait_for_unit("samba-smbd.service")
+      # No password is set until now, and none is in the repo.
+      machine.fail(f"{smbclient} //127.0.0.1/files -U noah%{smb_password} -c ls")
+      machine.succeed(f"printf '%s\\n%s\\n' {smb_password} {smb_password} | smbpasswd -s -a noah")
+
+      def smb(share, command, user="noah", password=smb_password):
+          """Run an smbclient command. Returns its exit status and output."""
+          login = "-N" if user is None else "-U " + shlex.quote(f"{user}%{password}")
+          return machine.execute(f"{smbclient} //127.0.0.1/{share} {login} -c {shlex.quote(command)} 2>&1")
+
+      def smb_ok(share, command):
+          rc, out = smb(share, command)
+          assert rc == 0 and "NT_STATUS" not in out, (share, command, rc, out)
+
+      # Noah puts, gets and deletes in files, and owns what he put.
+      machine.succeed("echo hello > /tmp/smb-put.txt")
+      smb_ok("files", "put /tmp/smb-put.txt put.txt")
+      assert machine.succeed("stat -c %U:%G:%a /data/files/put.txt").strip().startswith("noah:")
+      smb_ok("files", "get put.txt /tmp/smb-get.txt")
+      assert machine.succeed("cat /tmp/smb-get.txt").strip() == "hello"
+      smb_ok("files", "del put.txt")
+      machine.fail("test -e /data/files/put.txt")
+
+      # Noah reads media and cannot write or delete there.
+      machine.succeed("echo library > /data/media/smb-test.txt && chmod 644 /data/media/smb-test.txt")
+      smb_ok("media", "get smb-test.txt /tmp/smb-media.txt")
+      assert machine.succeed("cat /tmp/smb-media.txt").strip() == "library"
+      for command in ["put /tmp/smb-put.txt put.txt", "del smb-test.txt", "mkdir newdir"]:
+          rc, out = smb("media", command)
+          # smbclient may exit 0 after a refused command, so the output decides.
+          assert "NT_STATUS" in out, (command, rc, out)
+      machine.fail("test -e /data/media/put.txt || test -e /data/media/newdir")
+      machine.succeed("test -e /data/media/smb-test.txt")
+      machine.succeed("rm /data/media/smb-test.txt")
+
+      # No guest, and no wrong password.
+      for share in ["files", "media"]:
+          for user, password in [(None, ""), ("guest", ""), ("noah", "wrong"), ("nobody", smb_password), ("root", smb_password)]:
+              rc, out = smb(share, "ls", user, password)
+              assert rc != 0 and "NT_STATUS" in out, (share, user, rc, out)
+
+      # SMB is closed to the LAN. The firewall trusts only tailscale0.
+      assert lan_refused(445)
+
+      # /data/files is a subvolume. Running the unit again keeps what is in it.
+      machine.succeed("btrfs subvolume show /data/files")
+      assert machine.succeed("stat -c %U:%G:%a /data/files").strip() == "noah:users:700"
+      smb_ok("files", "put /tmp/smb-put.txt keep.txt")
+      machine.succeed("systemctl restart samba-files-dir.service")
+      assert machine.succeed("cat /data/files/keep.txt").strip() == "hello"
+      machine.succeed("btrfs subvolume show /data/files")
+
+      # A plain directory in its place is not replaced, and the unit fails with a reason.
+      machine.succeed("systemctl stop samba-smbd.service")
+      machine.succeed("mv /data/files /data/files.aside && mkdir /data/files && echo precious > /data/files/plain.txt")
+      rc, out = machine.execute("systemctl restart samba-files-dir.service 2>&1")
+      assert rc != 0, out
+      assert "is not a btrfs subvolume" in machine.succeed("journalctl -u samba-files-dir.service --no-pager -o cat")
+      assert machine.succeed("cat /data/files/plain.txt").strip() == "precious"
+      machine.fail("systemctl start samba-smbd.service")
+      machine.succeed("rm -r /data/files && mv /data/files.aside /data/files")
+      machine.succeed("systemctl reset-failed; systemctl restart samba-files-dir.service; systemctl start samba-smbd.service")
+      assert machine.succeed("cat /data/files/keep.txt").strip() == "hello"
+
+      # btrbk snapshots it read-only, and the snapshot holds a file that is deleted later.
+      before = files_backups()
+      machine.succeed("systemctl start btrbk-nas.service")
+      after = files_backups()
+      assert len(after) == len(before) + 1, (before, after)
+      snapshot = "/backup/" + after[-1]
+      machine.succeed(f"btrfs property get -ts {snapshot} ro | grep -q true")
+      machine.fail(f"touch {snapshot}/nope")
+      smb_ok("files", "del keep.txt")
+      machine.fail("test -e /data/files/keep.txt")
+      assert machine.succeed(f"cat {snapshot}/keep.txt").strip() == "hello"
+      # The snapshots hold no media, and the backup of /var/lib is as before.
+      machine.fail(f"test -e {snapshot}/media")
+      assert len([b for b in machine.succeed("ls /backup").split() if b.startswith("var-lib.")]) == 3
+      assert not [b for b in machine.succeed("ls /.snapshots").split() if not b.startswith("var-lib.")]
+
       # ---- a missing /data stops the apps, and nothing lands on the SSD
 
       machine.succeed("systemctl stop data.mount")
       for unit in data_apps + ["media-dirs"]:
           assert machine.succeed(f"systemctl is-active {unit}.service || true").strip() == "inactive", unit
+      machine.succeed("test -z \"$(ls -A /data)\"")
+      for unit in ["samba-smbd", "samba-files-dir"]:
+          assert machine.succeed(f"systemctl is-active {unit}.service || true").strip() == "inactive", unit
+      machine.succeed("echo three > /var/lib/nas-test-three")
+      # The nightly run still backs up /var/lib, although /data/files is not there.
+      # It may report the missing subvolume, and it writes nothing under /data.
+      count = lambda: len([b for b in machine.succeed("ls /backup").split() if b.startswith("var-lib.")])
+      machine.execute("systemctl start btrbk-nas.service")
+      assert count() == 4, machine.succeed("ls /backup; journalctl -u btrbk-nas.service --no-pager -o cat | tail -30")
       machine.succeed("test -z \"$(ls -A /data)\"")
 
       # A mount that fails, as it does when the drive is missing, keeps the apps
@@ -1223,6 +1317,8 @@ let
       for unit in data_apps:
           machine.fail(f"systemctl start {unit}.service")
       machine.fail("systemctl start media-dirs.service")
+      machine.fail("systemctl start samba-files-dir.service")
+      machine.fail("systemctl start samba-smbd.service")
       machine.fail("findmnt /data")
       machine.succeed("test -z \"$(ls -A /data)\"")
 
@@ -1234,6 +1330,8 @@ let
       machine.succeed("systemctl start " + " ".join(f"{unit}.service" for unit in data_apps))
       assert machine.succeed("findmnt -no FSTYPE /data").strip() == "btrfs"
       machine.succeed("test -d /data/media/shows/Show")
+      machine.succeed("systemctl start samba-smbd.service")
+      machine.succeed("btrfs subvolume show /data/files")
     '';
 in
 {

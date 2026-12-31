@@ -1,6 +1,6 @@
 # nas
 
-The media server. It runs the [media stack](../features/media-stack.md) with [Bazarr](../features/bazarr.md), [Recyclarr](../features/recyclarr.md), and [stalled-downloads](../features/stalled-downloads.md), and sends its internet traffic through a [Mullvad exit node](../features/mullvad-exit-node.md). The host file is `modules/hosts/nas.nix`.
+The media server. It runs the [media stack](../features/media-stack.md) with [Bazarr](../features/bazarr.md), [Recyclarr](../features/recyclarr.md), and [stalled-downloads](../features/stalled-downloads.md), shares files over SMB with [Samba](../features/samba.md), and sends its internet traffic through a [Mullvad exit node](../features/mullvad-exit-node.md). The host file is `modules/hosts/nas.nix`.
 
 | Hardware | |
 |---|---|
@@ -22,9 +22,10 @@ disko partitions both disks at install time. Everything but `/boot` is btrfs.
 | SSD | `var-lib` | `/var/lib`, the state of every app |
 | SSD | `snapshots` | `/.snapshots` |
 | HDD | `data` | `/data`, downloads and media |
+| HDD | `data/files` | `/data/files`, Noah's files, made by `samba-files-dir` |
 | HDD | `backup` | `/backup` |
 
-- **`/data` is one subvolume**, because a hardlink cannot cross two. Do not split it.
+- **`/data` is one subvolume for downloads and media**, because a hardlink cannot cross two. Do not split it. `/data/files` is a second, nested one, so that its snapshots hold no media. disko makes subvolumes only at install, so `samba-files-dir` makes it on a host that is already installed.
 - **The host boots without the HDD.** The apps that use `/data` then stay down, and nothing is written to the SSD.
 - **Health checks.** btrfs scrubs `/` and `/data` monthly. smartd runs a short test daily at 02:00 and a long one on Sundays at 03:00.
 
@@ -32,10 +33,13 @@ disko partitions both disks at install time. Everything but `/boot` is btrfs.
 
 btrbk snapshots `/var/lib` every night at 03:15 and sends the changes to `/backup`. The SSD keeps 2 days. The HDD keeps everything for 7 days, then 14 daily, 8 weekly, and 6 monthly copies.
 
-The backup covers app state, not media, and it stays in the same machine.
+btrbk also snapshots `/data/files` every night into `/backup`, with no copy elsewhere. It keeps 14 daily and 8 weekly snapshots. If `/data` is missing, the run still backs up `/var/lib`, and reports the missing subvolume.
+
+The backup covers app state and files, not media, and it stays in the same machine. The snapshots of `/data/files` are on the same disk as the files, so they undo a deleted file, but they are not a backup against a dead drive.
 
 - Back up now: `sudo systemctl start btrbk-nas`
 - List the backups: `sudo btrbk -c /etc/btrbk/nas.conf list backups`
+- Restore a file from `/data/files`: copy it from `/backup/files.<timestamp>/`. See [Samba](../features/samba.md#common-tasks).
 - Restore an app: stop it, copy its files from `/backup/var-lib.<timestamp>/` to `/var/lib/`, and start it.
 
 ## Install
@@ -90,6 +94,8 @@ journalctl -u qbittorrent | grep -i 'temporary password'
 Smart mode shows forced subtitles on English audio and full subtitles on any other. An audio track with no language counts as foreign, so tag it.
 
 **Bazarr.** Follow [its page](../features/bazarr.md#common-tasks).
+
+**Samba.** Set the SMB password once with `sudo smbpasswd -a noah`, then connect as in [its page](../features/samba.md#common-tasks).
 
 ## Reinstall and keep the HDD
 
@@ -162,6 +168,7 @@ Then put the drive's `wwn-...` name in `hddId`, and commit it.
 
 - **Only qBittorrent and stalled-downloads have a kill switch.** Without the exit node, the other apps use the home address.
 - **Nothing sends alerts.** Check the backups, the disks, and the scrubs in `journalctl -u btrbk-nas`, `journalctl -u smartd`, and `journalctl -u 'btrfs-scrub-*'`.
+- **SMB is for the tailnet only.** The LAN cannot reach port 445, and `noah` is the only user. The `media` share is read only.
 - **A failed `/data` mount needs a reset.** Fix the drive, then run `sudo systemctl reset-failed` and `sudo systemctl start data.mount`, and start the apps.
 - **A deploy that restarts a `/data` app rolls back while the HDD is missing.** To deploy anyway, run `deploy .#nas --auto-rollback false`.
 
@@ -169,7 +176,7 @@ Then put the drive's `wwn-...` name in `hddId`, and commit it.
 
 `./scripts/verify.sh vm` runs both. They need KVM.
 
-- **`vm-test-nas`** installs the real host onto virtual disks and boots it. It checks the mounts, the apps, the firewall, hardlinks, the kill switch, the exit node script, stalled-downloads, the backups, and a missing HDD.
+- **`vm-test-nas`** installs the real host onto virtual disks and boots it. It checks the mounts, the apps, the firewall, hardlinks, the kill switch, the exit node script, stalled-downloads, the backups, and a missing HDD, and Samba with a real SMB client: the shares, the refused guests and wrong passwords, the closed LAN port, and the snapshot of `/data/files`.
 - **`vm-test-nas-reinstall`** replaces the SSD, restores `/var/lib`, and proves that the HDD's files survive.
 
 The VM has no GPU, internet, or tailnet, so transcoding, torrents, and a real Mullvad node are not tested.
