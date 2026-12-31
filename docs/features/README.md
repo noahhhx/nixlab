@@ -1,14 +1,14 @@
 # Features
 
-Each page documents one feature module: why the servers use it, what the module sets, and what depends on it. The page name matches the module name, `flake.modules.nixos.<name>`.
+One page per feature module. The page name matches `flake.modules.nixos.<name>`.
 
-| Page | Module | Hosts |
+| Page | What it does | Hosts |
 |---|---|---|
-| [ssh.md](ssh.md) | `modules/networking/ssh.nix` | Every host, through the `server` bundle |
-| [tailscale.md](tailscale.md) | `modules/networking/tailscale.nix` | Every host, through the `server` bundle |
-| [mullvad-exit-node.md](mullvad-exit-node.md) | `modules/networking/mullvad-exit-node.nix` | `nas`, through the `media-stack` feature |
-| [media-stack.md](media-stack.md) | `modules/services/media-stack.nix` | `nas` |
-| [bazarr.md](bazarr.md) | `modules/services/bazarr.nix` | `nas` |
-| [recyclarr.md](recyclarr.md) | `modules/services/recyclarr.nix` | `nas` |
-| [arr-keys.md](arr-keys.md) | `modules/services/arr-keys.nix` | `nas`, through the `bazarr`, `recyclarr` and `stalled-downloads` features |
-| [stalled-downloads.md](stalled-downloads.md) | `modules/services/stalled-downloads.nix` | `nas` |
+| [ssh.md](ssh.md) | Key-only OpenSSH | All |
+| [tailscale.md](tailscale.md) | Joins the tailnet | All |
+| [media-stack.md](media-stack.md) | Jellyfin and the apps that feed it | `nas` |
+| [mullvad-exit-node.md](mullvad-exit-node.md) | Mullvad exit node with a kill switch | `nas` |
+| [bazarr.md](bazarr.md) | Subtitles | `nas` |
+| [recyclarr.md](recyclarr.md) | Quality profiles from the TRaSH guides | `nas` |
+| [stalled-downloads.md](stalled-downloads.md) | Replaces torrents that make no progress | `nas` |
+| [arr-keys.md](arr-keys.md) | Shares the Sonarr and Radarr API keys with other units | `nas` |

@@ -8,8 +8,8 @@
     }:
     let
       # Sonarr and Radarr make their own API keys and keep them in config.xml.
-      # Reading them there keeps them out of the repo, and a migrated or changed
-      # key needs no second copy.
+      # Reading them there keeps them out of the repo, and a changed key needs
+      # no second copy.
       readKeys = pkgs.writeShellApplication {
         name = "arr-keys";
         runtimeInputs = [
@@ -42,8 +42,8 @@
       };
     in
     {
-      # Recyclarr and stalled-downloads both import this module. The key lets
-      # the module system load it once.
+      # Bazarr, Recyclarr and stalled-downloads import this module. The key
+      # lets the module system load it once.
       key = "nixlab-arr-keys";
 
       systemd.services.arr-keys = {

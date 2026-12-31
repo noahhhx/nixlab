@@ -749,15 +749,15 @@ let
           assert prefs["web_ui_username"] == "admin"
           assert machine.succeed("grep -c '^Password_PBKDF2=' /var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf").strip() == "1"
 
-      # A config from an older qBittorrent, which the old container kept, has the
-      # login as WebUI\Username and WebUI\Password_PBKDF2 under [Preferences]. After the unit
+      # A config from an older qBittorrent has the login as WebUI\Username and
+      # WebUI\Password_PBKDF2 under [Preferences]. After the unit
       # starts, the old password logs in, and no temporary one is made. The hash
       # is computed here the way qBittorrent does: PBKDF2-HMAC-SHA512, 100000
       # rounds, a 16 byte salt.
       import base64
       import hashlib
 
-      old_password = "old-container-password"
+      old_password = "old-format-password"
       salt = bytes(range(16))
       digest = hashlib.pbkdf2_hmac("sha512", old_password.encode(), salt, 100000, 64)
       pbkdf2 = base64.b64encode(salt).decode() + ":" + base64.b64encode(digest).decode()

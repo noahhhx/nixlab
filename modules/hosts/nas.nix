@@ -91,8 +91,6 @@ in
             size = "100%";
             content = {
               type = "btrfs";
-              # Later: btrfs device add, then convert to raid1, or put several
-              # drives under mergerfs.
               subvolumes = {
                 # One subvolume for downloads and media, because a hardlink
                 # cannot cross a subvolume boundary.

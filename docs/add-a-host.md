@@ -3,17 +3,17 @@
 Install NixOS on a new machine from this repo with nixos-anywhere, then deploy it with deploy-rs.
 
 > [!WARNING]
-> nixos-anywhere erases **every disk** that the host's disko declaration names, not one. On a host with several disks, such as the [nas](hosts/nas.md), that includes the disks that hold data and backups. The default command always erases. To reinstall a host and keep a disk, follow [the reinstall section in hosts/nas.md](hosts/nas.md#reinstall-and-keep-the-hdd) and do not run step 4 as it is written here.
+> nixos-anywhere erases **every disk** that the host declares, data and backups included. To reinstall the nas and keep its HDD, follow [its own steps](hosts/nas.md#reinstall-and-keep-the-hdd) instead.
 
 ## Before you start
 
 - The machine runs any Linux that you can reach over SSH as root with your key. The NixOS installer ISO works. After it boots, set a root password with `passwd`, then copy your key with `ssh-copy-id root@<ip>`.
-- You know the target disk, and every other disk that the host's declaration names. To list the disks, run `lsblk` on the machine. Use a `/dev/disk/by-id/...` path, because `/dev/sda` and `/dev/nvme0n1` can change between boots. Take the `wwn-...` name where the disk has one. The `ata-...` and `nvme-...` names carry the drive's serial number, and this repo is public. If a disk has no `wwn-` name, use its `/dev/disk/by-path/...` name, or decide that the serial number may be public.
+- You know the stable name of each disk. Take the `wwn-...` name from `/dev/disk/by-id`, or the `/dev/disk/by-path` name if there is none. The `ata-...` and `nvme-...` names hold the serial number, and this repo is public.
 - You are in the dev shell (`nix develop`).
 
 ## Steps
 
-The examples use the host name `mini1`. Replace it with your host name. For a host with several disks and btrfs subvolumes, see [hosts/nas.md](hosts/nas.md).
+Replace `mini1` with your host name. `modules/hosts/nas.nix` shows a host with several disks and btrfs subvolumes.
 
 1. Create `modules/hosts/mini1.nix`:
 

@@ -1,8 +1,6 @@
 # Deploy a change
 
-Push a change in this repo to one host or to every host with deploy-rs.
-
-Run every command from the repo root in the dev shell (`nix develop`).
+Run these from the repo root in the dev shell (`nix develop`).
 
 1. Verify the change:
 
@@ -11,20 +9,14 @@ Run every command from the repo root in the dev shell (`nix develop`).
    ./scripts/verify.sh all
    ```
 
-2. Deploy it.
-
-   - To deploy to every host, run `deploy .`.
-   - To deploy to one host, run `deploy .#<host>`.
-   - To see what would change first, add `--dry-activate`.
+2. Deploy to one host with `deploy .#<host>`, or to all with `deploy .`. Add `--dry-activate` to see what would change.
 
 3. Commit the change.
 
-## What deploy-rs does
-
-deploy-rs builds each system on the laptop and copies it to the host over SSH as `root`. It then activates the new system and waits for the laptop to reach the host again. If the laptop cannot reach the host, deploy-rs rolls the host back to its previous system.
+deploy-rs builds on the laptop, copies the system over SSH as `root`, and activates it. If the laptop cannot reach the host afterwards, the host rolls back.
 
 ## When a deploy fails
 
-- If the build fails, run `./scripts/verify.sh build`. The error is in your change, not on the host.
-- If the host rolled back, the change broke SSH or networking. Read the activation log in the deploy output, fix the change, and deploy again.
-- If the connection fails before the copy, check that the host is on the tailnet with `tailscale status`. To override the address, see [Use a different deploy address](add-a-host.md#use-a-different-deploy-address).
+- **The build fails.** The error is in the change, not on the host. Run `./scripts/verify.sh build`.
+- **The host rolled back.** Activation failed, or the change broke SSH or networking. Read the activation log in the deploy output.
+- **The connection fails.** Check the host with `tailscale status`, or [use a different address](add-a-host.md#use-a-different-deploy-address).

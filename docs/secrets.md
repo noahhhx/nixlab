@@ -1,14 +1,16 @@
-# Keep sensitive values out of the public repo
+# Secrets
 
-This repo is public. Anything committed is readable by anyone, including in old commits. This page says where each kind of sensitive value goes and how the repo blocks a leak.
+This repo is public, and so is every old commit. Sensitive values go in sops or stay out.
 
 ## Where each value goes
 
-- **Credentials**, such as passwords, API keys, tokens, and private keys, go in a sops-encrypted file under `secrets/`. A host reads them at runtime through sops-nix.
-- **Private facts about the network**, such as the home public IP, LAN and Tailscale addresses, the tailnet domain, and email addresses, stay out of the repo. Refer to a host by its MagicDNS name, such as `nas`. If a service needs the literal value, store it in sops like a credential.
-- **Public values**, such as SSH public keys, age public keys, the public domain, and host names, can go in Nix code.
+| Value | Where |
+|---|---|
+| Credentials: passwords, API keys, tokens, private keys | A sops file under `secrets/` |
+| Private facts: IP addresses, the tailnet domain, email addresses | Nowhere. Use the MagicDNS name, or sops if a service needs the value |
+| Public values: public keys, host names, the public domain | Nix code |
 
-Never put a credential or a private fact in Nix code, even in a variable. The Nix store is readable by every user on the host, and the value ends up in git.
+Never put the first two in Nix code. Every user on the host can read the Nix store.
 
 ## Add a secret
 
@@ -51,23 +53,19 @@ To read or change a secret later, run `sops secrets/app.yaml` again. After you a
 
 ## How the repo blocks a leak
 
-`scripts/check-secrets.sh` runs two checks:
+`scripts/check-secrets.sh` fails on:
 
-- gitleaks, configured by `.gitleaks.toml`, with the default gitleaks rules for credentials. The config adds rules for IPv4 addresses, email addresses, `.ts.net` names, and credential file names such as `.env` and `*.pem`.
-- A check that no `gitleaks:allow` marker hides a finding.
-- A check that every file under `secrets/` is a `.yaml` file that sops has encrypted.
+- Anything that gitleaks finds. `.gitleaks.toml` adds rules for IPv4 addresses, email addresses, `.ts.net` names, and credential files.
+- A `gitleaks:allow` marker that hides a finding.
+- A file under `secrets/` that sops has not encrypted.
 
-`scripts/test-checks.sh` plants a leak of each kind and proves that the scan catches it.
+| Where it runs | What it scans |
+|---|---|
+| The pre-commit hook, which `nix develop` turns on | The staged changes |
+| `./scripts/verify.sh` | Every commit, the index, and the work tree |
+| GitHub Actions, on each push to `main` and each pull request | Every commit |
 
-The checks run in three places:
-
-| Where | What it scans | How it starts |
-|---|---|---|
-| The pre-commit hook in `.githooks/pre-commit` | The staged changes | `nix develop` sets `core.hooksPath` to `.githooks` |
-| The `secrets` tier of `./scripts/verify.sh` | Every commit, the index, and the work tree | Runs by default |
-| The `verify` GitHub Actions workflow | Every commit | Every push to `main` and every pull request |
-
-GitHub secret scanning with push protection is also on for the repo. It rejects a push that contains a known token format.
+GitHub push protection also rejects known token formats.
 
 ## When the check flags a line
 

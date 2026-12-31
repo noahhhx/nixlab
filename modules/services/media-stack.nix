@@ -28,8 +28,8 @@ in
 
       # The nixpkgs module copies serverConfig over qBittorrent.conf on every
       # start. These two steps carry the WebUI user name and password hash across
-      # that copy, so that a password set in the WebUI, or one that came with a
-      # migrated config, stays. The password is not in the repo.
+      # that copy, so that a password set in the WebUI stays. The password is not
+      # in the repo.
       keepCredentials = pkgs.writeShellApplication {
         name = "qbittorrent-keep-credentials";
         runtimeInputs = [
@@ -233,8 +233,7 @@ in
 
           jellyfin.environment.LIBVA_DRIVER_NAME = "iHD";
 
-          # Its Chromium leaks memory, and an unbounded container once hung the
-          # old host.
+          # Its Chromium leaks memory.
           flaresolverr.serviceConfig.MemoryMax = "1G";
         }
       ];

@@ -16,8 +16,8 @@
       otherCheck = "https://www.cloudflare.com/cdn-cgi/trace";
 
       # Tailscale's own "auto:any" is no use here. It prefers a node that has a
-      # DERP home over every Mullvad node, which has none, so it picks the
-      # VPS. This script picks a Mullvad node by itself and checks the choice.
+      # DERP home over every Mullvad node, which has none, so it can pick another
+      # exit node. This script picks a Mullvad node by itself and checks the choice.
       select = pkgs.writeShellApplication {
         name = "mullvad-exit-node";
         runtimeInputs = [
