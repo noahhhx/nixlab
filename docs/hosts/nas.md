@@ -216,6 +216,7 @@ The move was done on 2026-12-30, from Jellyfin 10.11.6 to 12.4. These are the le
 - **The new Jellyfin removes every item whose path is outside a library, at its first start.** The scan adds them again under the new paths. It brought back about three quarters of the watched marks.
 - **Replay the rest.** Match the old and new databases by user and by the path below `movies/` or `shows/`, and post each missing entry to `/UserItems/<id>/UserData`. That restored 1,086 of 1,087 watched marks and every resume point. So keep the old `jellyfin.db`.
 - **Before the first start, change `/config/` to `/var/lib/jellyfin/`** in the `Path` columns of `BaseItems` and `BaseItemImageInfos` and in `BaseItems.Data`, or the artwork is lost. Set the library paths in `root/default/<library>/options.xml` and its `.mblink` files then too.
+- **Intro Skipper's old timestamps do not carry over.** They are keyed by item id, and the new paths gave every item a new id. Install the plugin again from `https://intro-skipper.org/manifest.json`, which offers the version that matches the server. Move the old `data/introskipper` directory aside first, or the plugin imports the dead rows. Then run the task **Detect and Analyze Media Segments**. The plugin is state in `/var/lib/jellyfin`, and this repo does not declare it.
 
 ### qBittorrent
 
